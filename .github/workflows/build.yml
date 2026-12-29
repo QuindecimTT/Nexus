@@ -38,6 +38,9 @@ jobs:
       - run: python -m pip install --quiet pillow
       - name: Files, zip, search and update logic
         run: npm test
+      - name: Sit correctly on the desktop
+        run: npx vite build && node tests/desktop.js
+        env: { NEXUS_SHOTS_IN_LOG: 1 }
       - name: Drive the whole app
         run: npm run test:app -- shots
       - uses: actions/upload-artifact@v7
