@@ -258,7 +258,7 @@ function showMain(route) {
 // the part covered by the bar takes the mouse, so whatever is behind stays usable.
 
 const BAR = { slim: 76, wide: 256, margin: 12, win: 300 };
-const ORB = { size: 96, r: 36 };
+const ORB = { size: 140, r: 36 }; // the window leaves room around the circle for its glow
 let barPoll, barHover = false, barPinned = false, barHold = false, barDrag = null, restAt = 0;
 const orbOn = () => store.data.settings.sidebarOrb;
 
@@ -280,8 +280,7 @@ const barGone = () => !barWin || barWin.isDestroyed();
 
 function placeSidebar() {
   if (barGone()) return;
-  const want = store.data.settings.sidebarDisplay;
-  const a = (screen.getAllDisplays().find((d) => String(d.id) === String(want)) || screen.getPrimaryDisplay()).workArea;
+  const a = barDisplay().workArea;
   const { sidebarSide, sidebarOffset } = store.data.settings, off = Math.max(0, Math.min(sidebarOffset, a.width - BAR.win));
   if (orbOn()) {
     // The first time, the circle appears where the emblem of the sidebar was. After that it stays where it was put.
@@ -292,9 +291,14 @@ function placeSidebar() {
   raiseSidebar();
 }
 
-/** Switch between the sidebar and the small circle. */
-function setOrb(on) {
+const barDisplay = () => screen.getAllDisplays().find((d) => String(d.id) === String(store.data.settings.sidebarDisplay)) || screen.getPrimaryDisplay();
+/** Where the circle was last time only counts on the screen the sidebar is on now, or it would seem to disappear. */
+const strayOrb = () => { const p = store.data.orb; return !!p && screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).id !== barDisplay().id; };
+/** Switch between the sidebar and the small circle. `at` is where the circle should appear; without it, it goes back to its last place. */
+let shrunkAt = 0;
+function setOrb(on, at) {
   if (on === orbOn()) return;
+  if (on) { shrunkAt = Date.now(); if (at || strayOrb()) store.data.orb = at || null; }
   dropBar(); barPinned = barHold = false; pollBar.applied = false; restAt = 0;
   const patch = { sidebarOrb: on };
   if (!on && store.data.orb) {
@@ -820,7 +824,8 @@ const api = {
   quit: () => mainWin.close(),
   flushed: () => { onFlushed?.(); },
   pinBar: (v) => { barPinned = !!v; },
-  orb: (v) => setOrb(!!v),
+  // The circle lands under the mouse, so the second half of a double-click must not open it again.
+  orb: (v) => { if (v) setOrb(true, screen.getCursorScreenPoint()); else if (Date.now() - shrunkAt > 500) setOrb(false); },
   dragBar: (v) => (v ? dragBar(+v.dx || 0, +v.dy || 0) : dropBar()),
   orbMenu: () => Menu.buildFromTemplate([{ label: 'Open the sidebar', click: () => setOrb(false) }, { label: 'Open dashboard', click: () => showMain() }, { label: 'Freeze screen', click: () => requestFreeze() }, { type: 'separator' }, { label: 'Quit Nexus', click: quitNexus }]).popup({ window: barWin }),
   holdBar: (v) => { barHold = !!v; },
@@ -839,6 +844,7 @@ const api = {
     if (has('hideTaskbar')) taskbar();
     if (has('desktopMode')) { raised = true; if (full) setFull(true); }
     if (has('sidebarSide', 'sidebarDisplay')) store.data.settings.sidebarOffset = 0; // chosen from a list, so back to the edge
+    if (has('sidebarOrb') && orbOn() && strayOrb()) store.data.orb = null;
     if (has('sidebarSide', 'sidebarOnTop', 'sidebarDisplay', 'sidebarOffset', 'sidebarOrb')) { pollBar.applied = false; placeSidebar(); }
     if (has('textSize')) mainWin.webContents.setZoomFactor(now.textSize);
     if (has('searchContent')) reindex();

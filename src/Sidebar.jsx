@@ -36,7 +36,7 @@ function Orb({ hover, sys }) {
   );
 }
 
-const useSmall = () => { const [v, set] = useState(innerWidth < 150); useEffect(() => { const f = () => set(innerWidth < 150); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []); return v; };
+const useSmall = () => { const [v, set] = useState(innerWidth < 200); useEffect(() => { const f = () => set(innerWidth < 200); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []); return v; };
 
 /** A name that glides slowly to its end and back when it does not fit. */
 function Glide({ children }) {

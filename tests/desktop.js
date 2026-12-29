@@ -35,7 +35,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   // What is behind the sidebar can be reached once it is a circle, or was dragged away.
   const behind = async () => (await call('windows')).find((w) => w.front)?.exe || ''; input.drag(600, 300); await sleep(500); ok('Notepad is in use', /notepad/i.test(await behind()), await behind());
   await call('orb', true); await sleep(900); grab('9-circle'); input.drag(45, 400); await sleep(700); ok('a click where the sidebar was reaches the window behind it', !/notepad/i.test(await behind()) && (await front()) === 'another program', `${await behind()} ${await front()}`); // a window or the bare desktop, but not Nexus
-  input.drag(50, 60, 900, 600); await sleep(700); grab('10-circle-moved'); const orb = (await call('state')).orb; ok('the circle can be dragged', orb && Math.abs(orb.x - 900) < 15 && Math.abs(orb.y - 600) < 15, JSON.stringify(orb));
+  input.drag(600, 300, 900, 600); await sleep(700); grab('10-circle-moved'); const orb = (await call('state')).orb; ok('the circle can be dragged', orb && Math.abs(orb.x - 900) < 15 && Math.abs(orb.y - 600) < 15, JSON.stringify(orb));
   input.drag(900, 600); await sleep(900); ok('a click on the circle opens the sidebar', !(await call('state')).settings.sidebarOrb); await call('settings', { sidebarSide: 'left' }); await sleep(500);
   input.drag(50, 105, 420, 105); await sleep(700); ok('the sidebar can be dragged', Math.abs((await call('state')).settings.sidebarOffset - 370) < 15, String((await call('state')).settings.sidebarOffset)); grab('11-sidebar-moved'); await call('settings', { sidebarSide: 'left' });
   // Open windows, like the taskbar shows them.
