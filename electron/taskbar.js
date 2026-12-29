@@ -62,13 +62,17 @@ const PANELS = {
   networks: 'ms-availablenetworks:', wifi: 'ms-settings:network-wifi', network: 'ms-settings:network-status', bluetooth: 'ms-settings:bluetooth', sound: 'ms-settings:sound', mixer: 'ms-settings:apps-volume', battery: 'ms-settings:powersleep', display: 'ms-settings:display', nightlight: 'ms-settings:nightlight', airplane: 'ms-settings:network-airplanemode', focus: 'ms-settings:quiethours', clock: 'ms-settings:dateandtime', updates: 'ms-settings:windowsupdate',
   eject: () => spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'rundll32.exe'), ['shell32.dll,Control_RunDLL', 'hotplug.dll'], { detached: true, stdio: 'ignore' }).unref(),
 };
+const HIDDEN = `Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $a=[Windows.Automation.AutomationElement]; $c=[Windows.Automation.PropertyCondition];
+$t=$a::RootElement.FindFirst('Children',(New-Object $c($a::ClassNameProperty,'Shell_TrayWnd')));
+$b=$t.FindFirst('Descendants',(New-Object Windows.Automation.AndCondition((New-Object $c($a::ClassNameProperty,'SystemTray.NormalButton')),(New-Object $c($a::AutomationIdProperty,'SystemTrayIcon')))));
+if($b){$p=$null; if($b.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern,[ref]$p)){$p.Invoke()}else{$b.GetCurrentPattern([Windows.Automation.TogglePattern]::Pattern).Toggle()}; 'open'}`;
 async function panel(what) {
   const p = PANELS[what];
   if (typeof p === 'function') return p();
   if (typeof p === 'string') return require('electron').shell.openExternal(p);
   win32.chord(p);
-  // Win+B only selects the arrow for the hidden icons, and Enter opens it.
-  if (what === 'tray') setTimeout(() => win32.chord([0x0d]), 350);
+  // Win+B brings the taskbar up, also when it slides away. The arrow itself is then pressed the way a screen reader would.
+  if (what === 'tray' && (await ps(HIDDEN)) !== 'open') throw new Error('Windows has no hidden icons right now.');
 }
 
 module.exports = { sound, online, network, radio, brightness, setBrightness, panel, PANELS, stop: () => child?.kill() };

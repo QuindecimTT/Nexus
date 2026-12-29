@@ -24,6 +24,8 @@ module.exports = async ({ app, p, win, call, ok }) => {
   await safely('network', async () => { const n = await call('network'); console.log('network', JSON.stringify(n)); ok('the network is described', n.on && !!n.name && Array.isArray(n.radios)); });
   await safely('tray', async () => { const n = await call('tray'); console.log('tray', JSON.stringify(n), 'brightness', await call('brightness')); ok('a computer without a battery has none', n.battery === null && n.net.on); });
 
+  // What the right end of the taskbar is made of here, in case a new Windows arranges it differently.
+  try { console.log(require('child_process').execFileSync('powershell', ['-NoProfile', '-Command', "Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $a=[Windows.Automation.AutomationElement]; $t=$a::RootElement.FindFirst('Children',(New-Object Windows.Automation.PropertyCondition($a::ClassNameProperty,'Shell_TrayWnd'))); $t.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) | % { $_.Current } | ? { $_.ClassName -like 'SystemTray*' } | % { $_.ClassName + ' | ' + $_.AutomationId + ' | ' + $_.Name.Split([char]10)[0] + ' | ' + (($_.ControlType).ProgrammaticName) }"]).toString()); } catch (e) { console.log(e.message.slice(0, 300)); }
   await call('dashboard'); await sleep(1200);
   for (const k of ['start', 'notifications', 'quick', 'tray', 'taskview']) await safely(k, async () => { await call('panel', k); await sleep(1800); console.log('panel', k, JSON.stringify(await seen(20, 20))); grab('24-' + k); input.key('Escape'); await sleep(900); });
   await call('dashboard'); await sleep(900); s = await seen(); ok('Nexus is in front after all of that', s[0] && s[1], JSON.stringify(s));
