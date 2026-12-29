@@ -5,6 +5,7 @@ const fsp = fs.promises;
 const path = require('path');
 const { pipeline } = require('stream/promises');
 const { Transform } = require('stream');
+const { execFile } = require('child_process');
 const yauzl = require('yauzl');
 
 const KINDS = {
@@ -52,34 +53,76 @@ async function isNexusDoc(file) {
   } finally { await h.close(); }
 }
 
+const within = (root, p) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+
+/** Names Windows marks as hidden in a folder. */
+const hiddenIn = (dir) => new Promise((ok) => {
+  if (process.platform !== 'win32') return ok(new Set());
+  // The folder is passed as the working directory, never as text in the command.
+  execFile('cmd.exe', ['/d', '/c', 'chcp 65001>nul & dir /a:h /b'], { cwd: dir, windowsHide: true, timeout: 4000, maxBuffer: 8e6 }, (_e, out) => ok(new Set(String(out || '').split(/\r?\n/).filter(Boolean))));
+});
+
 class Library {
   constructor(root) {
     this.root = path.resolve(root);
+    this.synced = []; // folders of the computer, addressed as @id/path
     for (const d of ['Documents', 'Gallery', 'Files']) fs.mkdirSync(path.join(this.root, d), { recursive: true });
   }
 
+  /** A Nexus address to a real path. Plain addresses are in the library, @id ones in a synced folder. */
   abs(rel = '') {
-    const p = path.resolve(this.root, String(rel));
-    if (p !== this.root && !p.startsWith(this.root + path.sep)) throw new Error('That path is outside the library.');
+    let root = this.root, rest = String(rel);
+    const m = /^@([\w-]+)(?:\/|$)/.exec(rest);
+    if (m) {
+      const s = this.synced.find((x) => x.id === m[1]);
+      if (!s) throw new Error('That folder is no longer connected to Nexus.');
+      root = path.resolve(s.path); rest = rest.slice(m[0].length);
+    }
+    const p = path.resolve(root, rest);
+    if (!within(root, p)) throw new Error('That path is outside the library.');
     return p;
   }
 
-  rel(abs) { return path.relative(this.root, abs).split(path.sep).join('/'); }
+  /** A real path to a Nexus address, or null when it is not in the library or a synced folder. */
+  rel(abs) {
+    const p = path.resolve(abs), slash = (r) => path.relative(r, p).split(path.sep).join('/');
+    if (within(this.root, p)) return slash(this.root);
+    const s = this.synced.filter((x) => within(path.resolve(x.path), p)).sort((a, b) => b.path.length - a.path.length)[0];
+    return s ? [`@${s.id}`, slash(path.resolve(s.path))].filter(Boolean).join('/') : null;
+  }
 
-  contains(abs) { const p = path.resolve(abs); return p === this.root || p.startsWith(this.root + path.sep); }
+  /** Folders that Nexus will not rename, move or delete. */
+  isProtected(abs) {
+    const p = path.resolve(abs).toLowerCase();
+    if (p === this.root.toLowerCase() || p === path.parse(path.resolve(abs)).root.toLowerCase() || this.synced.some((s) => path.resolve(s.path).toLowerCase() === p)) return true;
+    const env = process.env;
+    const homes = [env.USERPROFILE, env.HOME, env.APPDATA, env.LOCALAPPDATA].filter(Boolean).map((x) => x.toLowerCase());
+    const system = [env.SystemRoot, env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramData].filter(Boolean).map((x) => x.toLowerCase());
+    return homes.some((h) => h === p || h.startsWith(p + path.sep)) || system.some((x) => p === x || p.startsWith(x + path.sep));
+  }
+
+  guard(abs) { if (this.isProtected(abs)) throw new Error('Nexus will not change this folder, because Windows or Nexus depends on it.'); return abs; }
+
+  /** Replaced by the app with a move to the Recycle Bin. */
+  async discard(abs) { await fsp.rm(abs, { recursive: true }); }
+
+  contains(abs) { return within(this.root, path.resolve(abs)); }
 
   async entry(abs, dirent) {
     const st = await fsp.stat(abs);
     const name = path.basename(abs);
     const dir = st.isDirectory();
-    return { name, rel: this.rel(abs), dir, kind: dir ? 'folder' : kindOf(name), size: dir ? 0 : st.size, mtime: st.mtimeMs };
+    return { name, rel: this.rel(abs), dir, kind: dir ? 'folder' : kindOf(name), size: dir ? 0 : st.size, mtime: st.mtimeMs, ctime: st.birthtimeMs };
   }
 
   async list(rel = '') {
     const dir = this.abs(rel);
-    const names = (await fsp.readdir(dir)).filter((n) => !JUNK.test(n));
-    const out = (await Promise.all(names.map((n) => this.entry(path.join(dir, n)).catch(() => null)))).filter(Boolean);
-    await Promise.all(out.filter((e) => e.dir).map(async (e) => {
+    const synced = String(rel).startsWith('@');
+    const [names, hidden] = await Promise.all([fsp.readdir(dir), synced ? hiddenIn(dir) : new Set()]);
+    const out = (await Promise.all(names.filter((n) => !JUNK.test(n)).map((n) => this.entry(path.join(dir, n)).catch(() => null)))).filter(Boolean);
+    for (const e of out) if (hidden.has(e.name) || /^[.$]/.test(e.name)) e.hidden = true;
+    // Counting what is in each folder is cheap in the library, but not in something like C:\Windows.
+    if (!synced) await Promise.all(out.filter((e) => e.dir).map(async (e) => {
       e.count = (await fsp.readdir(this.abs(e.rel)).catch(() => [])).filter((n) => !JUNK.test(n)).length;
     }));
     return out.sort((a, b) => b.dir - a.dir || naturalCompare(a.name, b.name));
@@ -108,8 +151,7 @@ class Library {
   }
 
   async rename(rel, name) {
-    const from = this.abs(rel);
-    if (from === this.root) throw new Error('The library itself cannot be renamed.');
+    const from = this.guard(this.abs(rel));
     let to = path.join(path.dirname(from), safeName(name));
     if (to === from) return rel;
     if (to.toLowerCase() !== from.toLowerCase()) to = await uniquePath(to);
@@ -119,12 +161,45 @@ class Library {
 
   async move(rel, destRel) {
     const from = this.abs(rel), dest = this.abs(destRel);
-    if (from === this.root) throw new Error('The library itself cannot be moved.');
-    if (dest === from || dest.startsWith(from + path.sep)) throw new Error('A folder cannot be moved into itself.');
+    this.guard(from);
+    if (within(from, dest)) throw new Error('A folder cannot be moved into itself.');
     if (path.dirname(from) === dest) return rel;
     const to = await uniquePath(path.join(dest, path.basename(from)));
-    await fsp.rename(from, to);
+    try { await fsp.rename(from, to); } catch (e) {
+      if (e.code !== 'EXDEV') throw e;
+      // Another drive: copy it all first, and only then let go of the original.
+      await fsp.cp(from, to, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
+      await this.discard(from);
+    }
     return this.rel(to);
+  }
+
+  /** Copy things that are already in Nexus. A copy next to its original gets a new name. */
+  async copy(rels, destRel) { return this.importPaths(rels.map((r) => this.abs(r)), destRel); }
+
+  async newFile(rel, name) {
+    const p = await uniquePath(path.join(this.abs(rel), safeName(name)));
+    await fsp.writeFile(p, '', { flag: 'wx' });
+    return this.rel(p);
+  }
+
+  /** Size and counts of a file or everything in a folder. Gives up counting after a while in huge ones. */
+  async properties(rel) {
+    const p = this.abs(rel), st = await fsp.stat(p), end = Date.now() + 8000;
+    let size = 0, files = 0, folders = 0, partial = false;
+    const stack = st.isDirectory() ? [p] : [];
+    if (!st.isDirectory()) size = st.size;
+    while (stack.length) {
+      if (Date.now() > end) { partial = true; break; }
+      const dir = stack.pop();
+      const items = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+      await Promise.all(items.map(async (d) => {
+        if (d.isSymbolicLink()) return;
+        if (d.isDirectory()) { folders++; stack.push(path.join(dir, d.name)); return; }
+        files++; size += (await fsp.stat(path.join(dir, d.name)).catch(() => ({ size: 0 }))).size;
+      }));
+    }
+    return { path: p, name: path.basename(p) || p, dir: st.isDirectory(), size, files, folders, partial, created: st.birthtimeMs, modified: st.mtimeMs, opened: st.atimeMs };
   }
 
   /** Copy files or folders from the computer into the library. Originals stay put. */
@@ -164,10 +239,10 @@ class Library {
   }
 
   /** Images of one album in name order. Numbered when most file names carry a number. */
-  async album(rel) {
+  async album(rel, numbering = 'auto') {
     const images = (await this.list(rel)).filter((e) => e.kind === 'image').sort((a, b) => naturalCompare(a.name, b.name));
-    const numbered = images.length > 0 && images.filter((i) => /\d/.test(path.parse(i.name).name)).length * 2 >= images.length;
-    return { rel, name: rel ? path.basename(rel) : 'Library', numbered, images: images.map((im, i) => ({ ...im, n: i + 1 })) };
+    const numbered = numbering === 'always' ? images.length > 0 : numbering === 'never' ? false : images.length > 0 && images.filter((i) => /\d/.test(path.parse(i.name).name)).length * 2 >= images.length;
+    return { rel, name: rel ? path.basename(this.abs(rel)) : 'Library', numbered, images: images.map((im, i) => ({ ...im, n: i + 1 })) };
   }
 
   async docs() {

@@ -4,7 +4,7 @@ const fsp = require('fs').promises;
 const path = require('path');
 const { kindOf, extOf, JUNK } = require('./library');
 
-const SKIP = /^(node_modules|\$RECYCLE\.BIN|System Volume Information|AppData|__pycache__|\..*)$/i;
+const SKIP = /^(node_modules|\$RECYCLE\.BIN|System Volume Information|AppData|__pycache__|\..*|Windows|Program Files( \(x86\))?|ProgramData|\$.*)$/i;
 const TEXT = new Set(['txt', 'md', 'markdown', 'html', 'htm']);
 const MAX_ENTRIES = 250000, MAX_TEXT_FILE = 1e6, MAX_TEXT_TOTAL = 80e6;
 
@@ -14,7 +14,7 @@ const stripHtml = (s) => s.replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, ' ').
 class SearchIndex {
   constructor() { this.entries = []; this.building = false; this.run = 0; }
 
-  async build(roots) {
+  async build(roots, { content = true } = {}) {
     const run = ++this.run;
     this.building = true;
     const entries = [], seen = new Set();
@@ -38,7 +38,7 @@ class SearchIndex {
             continue;
           }
           const e = { name: d.name, path: p, kind: isDir ? 'folder' : kindOf(d.name), source };
-          if (!isDir && TEXT.has(extOf(d.name)) && textTotal < MAX_TEXT_TOTAL) {
+          if (content && !isDir && TEXT.has(extOf(d.name)) && textTotal < MAX_TEXT_TOTAL) {
             const st = await fsp.stat(p).catch(() => null);
             // A file with a size but no blocks on disk is an online-only cloud file: reading it would download it.
             const cloudOnly = st && st.blocks === 0 && st.size > 1024;

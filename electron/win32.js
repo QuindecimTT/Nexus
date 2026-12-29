@@ -18,11 +18,12 @@ if (process.platform === 'win32') {
     const Press = user32.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr extra)');
     const hwnd = (win) => { const b = win.getNativeWindowHandle(); return b.length === 8 ? b.readBigInt64LE() : BigInt(b.readInt32LE()); };
 
-    // While frozen only digits, Enter and Backspace may be pressed, and the mouse does nothing at all.
+    // While frozen only digits, Enter and Backspace do anything, and the mouse does nothing at all.
     const allowed = (vk) => (vk >= 0x30 && vk <= 0x39) || (vk >= 0x60 && vk <= 0x69) || vk === 0x0d || vk === 0x08;
     const WM_KEYDOWN = 0x100, WM_SYSKEYDOWN = 0x104;
     const PROBE = 0xe8, eaten = new Set(); // 0xE8 is a key code Windows leaves unassigned
-    let hooks = [], onKeys = null, onMouse = null, proven = false;
+    let hooks = [], onKeys = null, onMouse = null, proven = false, send = () => {};
+    const name = (vk) => (vk === 0x0d ? 'Enter' : vk === 0x08 ? 'Backspace' : String((vk - 0x30) % 0x30));
     const install = () => {
       const mod = GetModule(null), old = hooks;
       hooks = [SetHook(13, onKeys, mod, 0), SetHook(14, onMouse, mod, 0)];
@@ -34,15 +35,17 @@ if (process.platform === 'win32') {
       cursor() { const p = {}; return GetCursor(p) ? p : null; },
       moveCursor(p) { SetCursor(p.x, p.y); },
       /** Swallow input. Windows drops these by itself if Nexus ever closes or crashes. */
-      block() {
+      block(onKey) {
+        send = onKey;
         eaten.clear();
         onKeys ??= koffi.register((code, w, l) => {
           if (code >= 0) {
             const { vk } = koffi.decode(l, KBD), down = Number(w) === WM_KEYDOWN || Number(w) === WM_SYSKEYDOWN;
             if (vk === PROBE) { proven = true; return 1; }
             // A key-up is swallowed only if its key-down was, so keys already held when the freeze began are not left stuck.
-            if (down && !allowed(vk)) { eaten.add(vk); return 1; }
-            if (!down && eaten.delete(vk)) return 1;
+            // The passcode goes straight to the freeze screen, so it works even if another window took the keyboard.
+            if (down) { eaten.add(vk); if (allowed(vk)) { const k = name(vk); setImmediate(() => send(k)); } return 1; }
+            if (eaten.delete(vk)) return 1;
           }
           return Next(null, code, w, l);
         }, koffi.pointer(Hook));

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { applyAccent, call, longDate, timeParts, useClock } from './lib.jsx';
+import { applyAccent, call, longDate, nx, timeParts, useClock } from './lib.jsx';
 
 // Asked for by the main process with a user gesture: fullscreen first, then the
 // keyboard (Windows key, Alt+Tab, Esc), then the mouse pointer.
@@ -26,7 +26,7 @@ export default function Freeze({ primary }) {
     let idle;
     const show = (v) => { typed.current = v; setPin(v); };
     const key = async (e) => {
-      e.preventDefault();
+      e.preventDefault?.();
       if (mood === 'open' || Date.now() < until) return;
       clearTimeout(idle); idle = setTimeout(() => show(''), 8000);
       if (/^\d$/.test(e.key) && typed.current.length < 12) { setMood(''); show(typed.current + e.key); }
@@ -39,7 +39,8 @@ export default function Freeze({ primary }) {
       }
     };
     addEventListener('keydown', key);
-    return () => { removeEventListener('keydown', key); clearTimeout(idle); };
+    const off = nx.on('key', (k) => key({ key: k }));
+    return () => { off(); removeEventListener('keydown', key); clearTimeout(idle); };
   }, [mood, until]);
   if (!state || !info) return <div className="frost" />;
   const { h, m, ap } = timeParts(now, state.settings.clock24);

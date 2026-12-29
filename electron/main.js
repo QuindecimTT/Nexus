@@ -251,7 +251,7 @@ async function startFreeze() {
   coverScreens();
   freeze.timer = setInterval(holdFreeze, 250);
   // Give the cover a moment to appear and hide the pointer, then stop all input reaching Windows.
-  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); win32.block(); }, 700);
+  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); win32.block((key) => { const w = freeze.wins.find((x) => x.__primary); if (freeze.on) send(w, 'key', key); }); }, 700);
   freeze.renew = setInterval(() => win32?.renew(), 5000);
 }
 

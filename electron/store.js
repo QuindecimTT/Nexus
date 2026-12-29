@@ -3,19 +3,58 @@ const fs = require('fs');
 const path = require('path');
 
 const DEFAULTS = {
-  version: 1,
+  version: 2,
   settings: {
-    name: '', accent: 'ice', clock24: false,
-    sidebarSide: 'left', sidebarOnTop: true, startIn: 'dashboard', launchAtLogin: false,
-    keepZips: true, freezeStyle: 'aurora', paper: 'dark',
+    // general
+    name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false,
+    onClose: 'quit', afterLaunch: 'stay', confirmDelete: true,
+    // look
+    scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45,
+    // home page
+    home: { system: true, tasks: true, calendar: true, spotlight: true, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
+    // sidebar
+    sidebarSide: 'left', sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true,
+    // search and web
     searchFolders: null, // null = "not chosen yet", main.js fills in the usual folders
+    searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',
+    // files, gallery, documents
+    files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, foldersFirst: true, tree: true, docsIn: 'nexus' },
+    keepZips: true, tileSize: 190, numbering: 'auto', slideSeconds: 4,
+    paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860,
+    // freeze
+    freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0,
+    // shortcuts and updates
+    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L' }, updateOnStart: false,
   },
   pin: null, // { salt, hash } of the freeze passcode
-  apps: [],
-  pins: [], // library-relative paths
+  apps: [], // `page` is the id of the custom tab an icon lives on, or empty for Programs
+  tabs: [], // sidebar tabs: { id, type, name, glyph, icon, target, hidden }
+  synced: [], // folders of this computer shown under This PC: { id, name, path }
+  pins: [], // library paths, or @id/... for synced folders
   recents: [], // { path, rel, name, kind, at }
   tasks: [],
+  days: {}, // how many things were opened per day, for the weekly chart
 };
+
+const PAGES = ['home', 'apps', 'files', 'pc', 'gallery', 'docs'];
+
+/** Fill in anything a saved file does not have yet, one level into grouped settings. */
+function mergeSettings(saved = {}) {
+  const out = structuredClone(DEFAULTS.settings);
+  for (const [k, v] of Object.entries(saved)) {
+    if (!(k in out) || v === undefined) continue;
+    if (out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) out[k] = { ...out[k], ...v };
+    else out[k] = v;
+  }
+  return out;
+}
+
+/** Built-in tabs are always there; they can only be renamed, moved or hidden. */
+function mergeTabs(tabs = []) {
+  const list = tabs.filter((t) => t && t.id);
+  PAGES.forEach((id, i) => { if (!list.some((t) => t.id === id)) list.splice(i, 0, { id, type: 'page', name: '', glyph: '', icon: '', target: '', hidden: false }); });
+  return list;
+}
 
 class Store {
   constructor(file) {
@@ -24,7 +63,7 @@ class Store {
     for (const f of [file, file + '.bak']) {
       try {
         const saved = JSON.parse(fs.readFileSync(f, 'utf8'));
-        this.data = { ...this.data, ...saved, settings: { ...this.data.settings, ...saved.settings } };
+        this.data = { ...this.data, ...saved, settings: mergeSettings(saved.settings) };
         break;
       } catch (e) {
         // Keep an unreadable file for rescue instead of overwriting it.
@@ -32,6 +71,7 @@ class Store {
       }
     }
     delete this.data.frozen;
+    this.data.tabs = mergeTabs(this.data.tabs);
   }
 
   update(fn) {
@@ -58,4 +98,4 @@ class Store {
   }
 }
 
-module.exports = { Store };
+module.exports = { Store, DEFAULTS, mergeSettings, mergeTabs };
