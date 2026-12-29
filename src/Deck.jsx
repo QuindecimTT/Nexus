@@ -1,5 +1,5 @@
 // The Deck: the home page as a full desk of live cards.
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Activity, ExternalLink, FolderOpen, ListPlus, Monitor, Plus, Settings2, Trash2 } from 'lucide-react';
 import { AppArt, KindIcon, Logo, bytes, call, iconUrl, longDate, nx, timeParts, useClock, useNexus } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
@@ -61,13 +61,20 @@ function Launch({ open }) {
   );
 }
 
-function Running({ open, act }) {
+/** Every open window, across the home page, the way the taskbar has them. */
+export function OpenBar({ open, act }) {
+  const roll = (e) => { if (e.deltaY) e.currentTarget.scrollLeft += e.deltaY; };
   return (
-    <section className="card running"><header><h2>Open now</h2><span className="count">{open?.length || ''}</span></header>
-      {open?.length ? <ul>{open.map((w) => <li key={w.id} className={w.min ? 'min' : ''} style={{ '--c': w.color || 'var(--accent)' }}><button className="go" title={w.title} onClick={() => act(w, 'activate')}><WindowArt win={w} /><span><b>{w.title}</b><small>{w.min ? 'Minimized' : w.name || 'Program'}</small></span></button><WindowActs win={w} act={act} /></li>)}</ul>
-        : <p className="none"><Activity size={26} strokeWidth={1.4} />Programs you have open show up here. Click one to go to it.</p>}
+    <section className="running open-bar" aria-label="Open programs"><h2>Open programs{open?.length > 0 && <span className="count">{open.length}</span>}</h2>
+      {open?.length ? <ul onWheel={roll}>{open.map((w) => <li key={w.id} className={w.min ? 'min' : ''} style={{ '--c': w.color || 'var(--accent)' }}><button className="go" title={w.title} onClick={() => act(w, 'activate')}><WindowArt win={w} /><span><b>{w.title}</b><small>{w.min ? 'Minimized' : w.name || 'Program'}</small></span></button><WindowActs win={w} act={act} /></li>)}</ul>
+        : <p className="none">{open ? 'Nothing else is open right now.' : 'Looking for open programs…'}</p>}
     </section>
   );
+}
+/** The open windows, and what can be done with them. */
+export function useOpen(on) {
+  const { run } = useNexus(), [open, again] = useWindows(on);
+  return [open, (w, what) => run(async () => { await call('windowDo', w.id, what); setTimeout(again, 350); })];
 }
 
 function Desk() {
@@ -106,13 +113,11 @@ function Note() {
 }
 
 export default function Deck() {
-  const { state, run } = useNexus(), h = state.settings.home;
-  const [open, again] = useWindows(h.launch || h.running);
-  const act = (w, what) => run(async () => { await call('windowDo', w.id, what); setTimeout(again, 350); });
+  const { state } = useNexus(), h = state.settings.home, [open, act] = useOpen(h.launch || h.openBar);
   const rows = [
     ['top', [['hero', true, <Hero />], ['spot', h.spotlight, <Spotlight />], ['cal', h.calendar, <Calendar />]]],
-    ['mid', [['launch', h.launch, <Launch open={open} />], ['run', h.running, <Running open={open} act={act} />], ['ctl', h.controls, <Controls />], ['tasks', h.tasks, <Tasks />]]],
+    ['mid', [['launch', h.launch, <Launch open={open} />], ['ctl', h.controls, <Controls />], ['tasks', h.tasks, <Tasks />]]],
     ['low', [['desk', h.desk, <Desk />], ['recent', h.recent, <Recent card />], ['note', h.note, <Note />], ['week', h.week, <Week />]]],
   ];
-  return <div className="deck">{rows.map(([name, cards]) => { const on = cards.filter((c) => c[1]); return on.length > 0 && <div key={name} className={'deck-row ' + name}>{on.map(([k, , el]) => <div key={k} className={'slot s-' + k}>{el}</div>)}</div>; })}</div>;
+  return <div className="deck">{rows.map(([name, cards]) => { const on = cards.filter((c) => c[1]); return <Fragment key={name}>{on.length > 0 && <div className={'deck-row ' + name}>{on.map(([k, , el]) => <div key={k} className={'slot s-' + k}>{el}</div>)}</div>}{name === 'top' && h.openBar && <OpenBar open={open} act={act} />}</Fragment>; })}</div>;
 }

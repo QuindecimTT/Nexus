@@ -57,8 +57,9 @@ if (process.platform === 'win32') {
         const out = [], front = BigInt(Front()), four = Buffer.alloc(4);
         EachWindow((h) => {
           try {
-            if (!Visible(h) || BigInt(Owner(h, 4))) return true;
+            if (!Visible(h)) return true;
             const ex = Number(BigInt.asUintN(32, BigInt(Style(h, -20))));
+            if (BigInt(Owner(h, 4)) && !(ex & 0x40000)) return true; // belongs to another window, unless it asks for its own place on the taskbar
             if (ex & 0x80 || ex & 0x08000000) return true; // tool windows and ones that never take focus
             four.writeUInt32LE(0); if (!Attr(h, 14, four, 4) && four.readUInt32LE()) return true; // kept hidden by Windows, such as suspended Store apps
             const title = wide((b, n) => Title(h, b, n)); if (!title || SHELL.has(wide((b, n) => Class(h, b, n)))) return true;

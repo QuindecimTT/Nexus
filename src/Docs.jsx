@@ -17,7 +17,7 @@ import { Placeholder, CharacterCount } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import {
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Check, Code, CodeSquare, Download, Eraser, ExternalLink, FilePlus2, FileText, Highlighter, ImagePlus,
-  IndentDecrease, IndentIncrease, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Moon, Pencil, Quote, Redo2, Replace, Search, Strikethrough, Subscript as Sub, Sun, Superscript as Sup, Table2, Trash2, Underline, Undo2, X,
+  IndentDecrease, IndentIncrease, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Moon, PanelLeft, Pencil, Quote, Redo2, Replace, Search, Strikethrough, Subscript as Sub, Sun, Superscript as Sup, Table2, Trash2, Underline, Undo2, X,
 } from 'lucide-react';
 import { ago, call, docTitle, nx, useLoad, useNexus } from './lib.jsx';
 import { Ask, Btn, Empty, MenuAt, useDrop } from './ui.jsx';
@@ -108,13 +108,13 @@ const readImage = (file) => new Promise((ok, no) => {
 
 const T = ({ icon: I, label, on, run, off }) => <button type="button" className="tool" title={label} aria-label={label} aria-pressed={!!on} disabled={off} onMouseDown={(e) => e.preventDefault()} onClick={run}><I size={16} strokeWidth={1.9} /></button>;
 
-function Toolbar({ editor, plain }) {
+function Toolbar({ editor, plain, onFormat }) {
   const { toast } = useNexus();
   const file = useRef();
   const c = () => editor.chain().focus();
   const is = (...a) => editor.isActive(...a);
   const undo = <><T icon={Undo2} label="Undo (Ctrl+Z)" off={!editor.can().undo()} run={() => c().undo().run()} /><T icon={Redo2} label="Redo (Ctrl+Y)" off={!editor.can().redo()} run={() => c().redo().run()} /></>;
-  if (plain) return <div className="toolbar">{undo}<span className="plain-note">Plain text file. Make a new document to use formatting.</span></div>;
+  if (plain) return <div className="toolbar">{undo}<Btn icon={Baseline} onClick={onFormat} title="Bold, headings, colors, pictures and tables. Saved as a formatted document instead of .txt.">Add formatting</Btn><span className="plain-note">Saved as a plain .txt file</span></div>;
   const style = is('heading') ? 'h' + editor.getAttributes('heading').level : is('codeBlock') ? 'code' : 'p';
   const ts = editor.getAttributes('textStyle');
   const size = parseInt(ts.fontSize) || '';
@@ -158,7 +158,7 @@ const textToDoc = (t) => ({ type: 'doc', content: t.split('\n').map((l) => (l ? 
 const FORMATS = [['docx', 'Word document (.docx)'], ['pdf', 'PDF'], ['md', 'Markdown (.md)'], ['html', 'Web page (.html)'], ['txt', 'Plain text (.txt)']];
 
 function Editor({ rel, file, onRenamed }) {
-  const { state, run, toast, flushers } = useNexus();
+  const { state, run, toast, flushers, go } = useNexus();
   const [title, setTitle] = useState(docTitle(rel.split('/').pop()));
   const [status, setStatus] = useState('Saved');
   const [find, setFind] = useState(false);
@@ -189,7 +189,7 @@ function Editor({ rel, file, onRenamed }) {
     ...(md && { contentType: 'markdown' }),
     autofocus: 'start',
     editorProps: {
-      attributes: { class: 'prose' + (plain ? ' mono' : ''), spellcheck: String(state.settings.spellcheck) },
+      attributes: { class: 'prose' + (plain ? ' plain' : ''), spellcheck: String(state.settings.spellcheck) },
       handlePaste: (v, e) => insert([...e.clipboardData.files]),
       handleDrop: (v, e, s, moved) => (moved ? false : insert([...e.dataTransfer.files])),
       handleClick: (v, pos, e) => { const a = e.target.closest('a'); if (a && e.ctrlKey) { window.open(a.href); return true; } return false; },
@@ -217,17 +217,19 @@ function Editor({ rel, file, onRenamed }) {
     run(async () => { await save(); path.current = await call('rename', path.current, name + ext); setTitle(docTitle(path.current.split('/').pop())); onRenamed(path.current); });
   };
   const exportAs = (f) => run(async () => { const body = f === 'md' ? editor.getMarkdown() : f === 'txt' ? editor.getText({ blockSeparator: '\n' }) : editor.getHTML(); const p = await call('exportDoc', title, f, body); if (p) toast('Exported to ' + p); });
+  const format = () => run(async () => { await save(); const to = await call('formatDoc', path.current, editor.getHTML()); toast('This document can now have formatting.'); go({ page: 'docs', doc: to }); });
+  const asText = () => run(async () => { const to = await call('newDoc', docTitle(path.current.split('/').pop()), editor.getText({ blockSeparator: '\n' }), 'txt'); toast('Saved as a .txt document. The original is still here.'); go({ page: 'docs', doc: to }); });
   const heads = [];
   if (outline && editor) editor.state.doc.descendants((n, pos) => { if (n.type.name === 'heading') heads.push({ level: n.attrs.level, text: n.textContent, pos }); });
   const words = editor?.storage.characterCount.words() || 0;
   return (
-    <div className={'editor paper-' + state.settings.paper}>
-      <header><input className="doc-title" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); editor.commands.focus(); } }} aria-label="Document title" spellCheck={false} />
+    <div className={'editor paper-' + state.settings.paper + (state.settings.pageFill ? ' fill' : '')}>
+      <header><Btn icon={PanelLeft} kind="ghost" aria-pressed={!state.settings.docList} title={state.settings.docList ? 'Hide the list of documents' : 'Show the list of documents'} aria-label={state.settings.docList ? 'Hide the list of documents' : 'Show the list of documents'} onClick={() => run(() => call('settings', { docList: !state.settings.docList }))} /><input className="doc-title" value={title} onChange={(e) => setTitle(e.target.value)} onBlur={rename} onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); editor.commands.focus(); } }} aria-label="Document title" spellCheck={false} />
         <span className={'saved' + (status === 'Not saved' ? ' bad' : '')} role="status">{status === 'Saved' && <Check size={14} />}{status}</span>
         <Btn icon={ListTree} kind="ghost" aria-pressed={outline} title="Outline" aria-label="Outline" onClick={() => setOutline(!outline)} /><Btn icon={Search} kind="ghost" title="Find and replace (Ctrl+F)" aria-label="Find and replace" onClick={() => setFind(!find)} />
         <Btn icon={state.settings.paper === 'dark' ? Sun : Moon} kind="ghost" title={state.settings.paper === 'dark' ? 'White page' : 'Dark page'} aria-label={state.settings.paper === 'dark' ? 'White page' : 'Dark page'} onClick={() => run(() => call('settings', { paper: state.settings.paper === 'dark' ? 'light' : 'dark' }))} />
-        <Pop icon={Download} label="Export" width={210}>{(close) => FORMATS.map(([f, t]) => <button key={f} type="button" className="pop-row" onClick={() => { close(); exportAs(f); }}>{t}</button>)}</Pop></header>
-      {editor && <Toolbar editor={editor} plain={plain} />}
+        <Pop icon={Download} label="Export" width={210}>{(close) => <>{!plain && <button type="button" className="pop-row" onClick={() => { close(); asText(); }}>Save a .txt copy in Documents</button>}{FORMATS.map(([f, t]) => <button key={f} type="button" className="pop-row" onClick={() => { close(); exportAs(f); }}>{t}</button>)}</>}</Pop></header>
+      {editor && <Toolbar editor={editor} plain={plain} onFormat={format} />}
       {find && editor && <FindBar editor={editor} onClose={() => { setFind(false); editor.commands.focus(); }} />}
       <div className="sheet-wrap">{outline && <nav className="outline" aria-label="Outline">{heads.length ? heads.map((x) => <button key={x.pos} style={{ paddingLeft: 10 + (x.level - 1) * 12 }} onClick={() => { editor.chain().focus(x.pos + 1).run(); editor.view.nodeDOM(x.pos)?.scrollIntoView({ block: 'start', behavior: 'smooth' }); }}>{x.text || 'Untitled'}</button>) : <p>Headings you add show up here.</p>}</nav>}
         <div className="sheet-scroll" onClick={(e) => e.target === e.currentTarget && editor.commands.focus('end')}><div className="sheet"><EditorContent editor={editor} /></div></div></div>
@@ -237,7 +239,7 @@ function Editor({ rel, file, onRenamed }) {
 }
 
 export default function Docs({ route }) {
-  const { go, run, toast, confirm, newDoc } = useNexus();
+  const { state, go, run, toast, confirm, newDoc } = useNexus();
   const [docs, reload] = useLoad(() => call('docs'), []);
   const [file, setFile] = useState(null);
   const [q, setQ] = useState('');
@@ -257,9 +259,9 @@ export default function Docs({ route }) {
   const ctx = (e, d) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', FileText, () => go({ page: 'docs', doc: d.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename document', label: 'Name', value: docTitle(d.name), onDone: (v) => run(async () => { const to = await call('rename', d.rel, v + d.name.slice(d.name.lastIndexOf('.'))); reload(); if (route.doc === d.rel) go({ page: 'docs', doc: to }); }) })], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', d.rel))], null, ['Delete', Trash2, () => confirm({ trash: true, title: `Delete “${docTitle(d.name)}”?`, text: 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { if (route.doc === d.rel) go({ page: 'docs' }); await call('trash', [d.rel]); reload(); }) }), true]] }); };
   return (
     <div className="docs">
-      <aside className={'doc-list' + (over ? ' dropping' : '')} {...drop}><header><h1>Documents</h1><Btn icon={FilePlus2} kind="primary" onClick={newDoc}>New</Btn></header>
+      {(state.settings.docList || !file) && <aside className={'doc-list' + (over ? ' dropping' : '')} {...drop}><header><h1>Documents</h1><Btn icon={FilePlus2} kind="primary" onClick={newDoc}>New</Btn></header>
         <label className="search-bar small"><Search size={16} aria-hidden /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter documents" aria-label="Filter documents" /></label>
-        <ul>{list.map((d) => <li key={d.rel}><button aria-current={route.doc === d.rel} onClick={() => go({ page: 'docs', doc: d.rel })} onContextMenu={(e) => ctx(e, d)}><b>{docTitle(d.name)}</b><small>{ago(d.mtime)}{/\.html?$/i.test(d.name) ? '' : `, ${d.name.split('.').pop()}`}</small></button></li>)}</ul></aside>
+        <ul>{list.map((d) => <li key={d.rel}><button aria-current={route.doc === d.rel} onClick={() => go({ page: 'docs', doc: d.rel })} onContextMenu={(e) => ctx(e, d)}><b>{docTitle(d.name)}</b><small>{ago(d.mtime)}{/\.html?$/i.test(d.name) ? '' : `, ${d.name.split('.').pop()}`}</small></button></li>)}</ul></aside>}
       {file ? <Editor key={file.rel + nonce} rel={file.rel} file={file.d} onRenamed={(to) => { renamed.current = to; go({ page: 'docs', doc: to }); reload(); }} />
         : <div className="page"><Empty icon={FileText} title={docs?.length ? 'Choose a document' : 'Nothing written yet'} actions={<Btn icon={FilePlus2} kind="primary" onClick={newDoc}>New document</Btn>}>Documents save on their own as you type, and export to Word, PDF or Markdown.</Empty></div>}
       {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}

@@ -11,16 +11,16 @@ const DEFAULTS = {
     // look
     scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45,
     // home page
-    home: { layout: 'deck', launch: true, running: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', recent: true, week: true, greeting: true, float: true, iconSize: 1 },
+    home: { layout: 'deck', launch: true, openBar: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', recent: true, week: true, greeting: true, float: true, iconSize: 1 },
     // sidebar
     sidebarSide: 'left', sidebarOffset: 0, sidebarOrb: false, sidebarAutoOrb: false, sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
     // search and web
     searchFolders: null, // null = "not chosen yet", main.js fills in the usual folders
     searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',
     // files, gallery, documents
-    files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, foldersFirst: true, tree: true, docsIn: 'nexus' },
-    keepZips: true, pictures: 'folders', tileSize: 190, numbering: 'auto', slideSeconds: 4,
-    paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860,
+    files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, foldersFirst: true, tree: true, docsIn: 'nexus', autoplay: false },
+    keepZips: true, pictures: 'folders', animate: false, tileSize: 190, numbering: 'auto', slideSeconds: 4,
+    paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860, pageFill: true, docList: true, newDocAs: 'txt',
     // freeze
     freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0, freezeAuto: false,
     // shortcuts and updates

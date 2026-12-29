@@ -3,6 +3,7 @@ import {
   ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
 } from 'lucide-react';
 import { isVeiled, KIND, KindIcon, ago, bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
+import { Art, Still } from './Moving.jsx';
 import { Ask, Btn, Empty, MenuAt, Modal, Seg, Switch, useDrop } from './ui.jsx';
 import { SyncMark, stopSync } from './Sync.jsx';
 import { tabName } from './Tabs.jsx';
@@ -33,7 +34,7 @@ export function FileOptions() {
     <OptPick k="view" label="View" options={Object.entries(VIEWS)} /><OptPick k="sort" label="Sort by" options={Object.entries(SORTS).map(([k, v]) => [k, v[0]])} />
     <div className="opt"><span>Order</span><Seg label="Order" value={f.desc} onChange={(v) => save({ desc: v })} options={[[false, 'Ascending'], [true, 'Descending']]} /></div>
     <OptPick k="group" label="Group by" options={Object.entries(GROUPS).map(([k, v]) => [k, v[0]])} />
-    <OptFlip k="foldersFirst" label="Folders first" /><OptFlip k="ext" label="File name extensions" /><OptFlip k="hidden" label="Hidden items" /><OptFlip k="thumbs" label="Picture thumbnails" />
+    <OptFlip k="foldersFirst" label="Folders first" /><OptFlip k="ext" label="File name extensions" /><OptFlip k="hidden" label="Hidden items" /><OptFlip k="thumbs" label="Picture thumbnails" /><OptFlip k="autoplay" label="Play GIFs and videos" />
     <OptFlip k="singleClick" label="Open with a single click" /><OptFlip k="tree" label="Folder tree" /><OptFlip k="preview" label="Preview pane" />
     <OptPick k="docsIn" label="Open documents in" options={[['nexus', 'Nexus editor'], ['windows', 'Their usual program']]} />
   </>;
@@ -67,13 +68,14 @@ function Properties({ rel, onClose }) {
 }
 
 function Preview({ item, count }) {
+  const play = useNexus().state.settings.files.autoplay;
   const [text, setText] = useState(null);
   const readable = item && !item.dir && (item.kind === 'code' || /\.(txt|md|csv|log|ini|json|xml|yml|yaml)$/i.test(item.name)) && item.size < 5e6;
   useEffect(() => { setText(null); if (!readable) return; let live = true; call('peek', item.rel).then((t) => live && setText(t), () => {}); return () => { live = false; }; }, [item?.rel, item?.mtime]);
   if (!item) return <aside className="preview"><p className="none">{count > 1 ? `${count} items selected` : 'Select a file to see it here.'}</p></aside>;
   return (
     <aside className="preview" aria-label="Preview">
-      <div className={'pv k-' + item.kind}>{item.kind === 'image' ? <img src={(isVeiled(item.rel) ? thumb : full)(item)} alt="" /> : item.kind === 'video' ? <video key={item.rel} src={full(item)} controls preload="metadata" /> : item.kind === 'audio' ? <><KindIcon kind="audio" size={54} /><audio key={item.rel} src={full(item)} controls preload="metadata" /></> : text ? <pre>{text}</pre> : <KindIcon kind={item.kind} size={64} />}</div>
+      <div className={'pv k-' + item.kind}>{item.kind === 'image' ? (/\.(gif|webp)$/i.test(item.rel) && !isVeiled(item.rel) && !play ? <Still key={item.rel} src={full(item)} max={900} /> : <img src={(isVeiled(item.rel) ? thumb : full)(item)} alt="" />) : item.kind === 'video' ? <video key={item.rel} src={full(item)} controls preload="metadata" /> : item.kind === 'audio' ? <><KindIcon kind="audio" size={54} /><audio key={item.rel} src={full(item)} controls preload="metadata" /></> : text ? <pre>{text}</pre> : <KindIcon kind={item.kind} size={64} />}</div>
       <b>{item.name}</b><dl className="props"><div><dt>Type</dt><dd>{typeName(item)}</dd></div>{!item.dir && <div><dt>Size</dt><dd>{bytes(item.size)}</dd></div>}<div><dt>Modified</dt><dd>{when(item.mtime)}</dd></div>{item.ctime > 0 && <div><dt>Created</dt><dd>{when(item.ctime)}</dd></div>}</dl>
     </aside>
   );
@@ -193,7 +195,7 @@ function Explorer({ route, home }) {
     <div key={it.rel} role="button" tabIndex={-1} className={'entry' + (sel.has(it.rel) ? ' sel' : '') + (target === it.rel ? ' target' : '') + (it.sync === 'on' ? ' synced' : '') + (it.hidden ? ' faint' : '') + (clip.cut && clip.rels.includes(it.rel) ? ' faint' : '')} draggable title={it.name}
       onDragStart={(e) => { const r = sel.has(it.rel) ? picked : [it.rel]; e.dataTransfer.setData('nexus/files', JSON.stringify(r)); e.dataTransfer.effectAllowed = 'copyMove'; }}
       {...(it.dir ? dropOn(it.rel) : {})} onClick={(e) => click(e, it, i)} onDoubleClick={() => !opt.singleClick && openEntry(it)} onContextMenu={(e) => ctx(e, it)}>
-      <span className={'pic k-' + it.kind}>{it.kind === 'image' && opt.thumbs && !it.cloud ? <img src={thumb(it)} alt="" loading="lazy" draggable={false} /> : <KindIcon kind={it.kind} size={pic} />}{(it.sync === 'on' || it.sync === 'lost') && <SyncMark size={big ? 14 : 9} lost={it.sync === 'lost'} />}</span>
+      <span className={'pic k-' + it.kind}>{it.kind === 'image' && opt.thumbs && !it.cloud ? <Art e={it} play={opt.autoplay} /> : <KindIcon kind={it.kind} size={pic} />}{(it.sync === 'on' || it.sync === 'lost') && <SyncMark size={big ? 14 : 9} lost={it.sync === 'lost'} />}</span>
       <b>{show(it)}</b>
       {opt.view === 'details' ? <><small>{when(it.mtime)}</small><small>{typeName(it)}</small><small className="n">{it.dir ? '' : bytes(it.size)}</small></>
         : opt.view !== 'list' && <small>{it.sync === 'on' ? 'Live sync' : it.sync === 'lost' ? 'Not found' : it.dir ? (it.count === undefined ? 'Folder' : `${it.count} ${it.count === 1 ? 'item' : 'items'}`) : opt.view === 'tiles' ? `${typeName(it)}, ${bytes(it.size)}` : bytes(it.size)}</small>}

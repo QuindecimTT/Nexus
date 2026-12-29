@@ -10,6 +10,7 @@ const { Store, DEFAULTS, mergeSettings, mergeTabs } = require('./store');
 const web = require('./web');
 const { Library, kindOf, extOf, safeName, uniquePath, docHtml } = require('./library');
 const { SearchIndex } = require('./search');
+const { windowOf } = require('./match');
 const { Updater, openSetup, PAGE } = require('./updates');
 const win32 = require('./win32');
 const icons = require('./icons');
@@ -27,7 +28,17 @@ else app.whenReady().then(start);
 protocol.registerSchemesAsPrivileged([{ scheme: 'nexus', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
 let tabNow = 'home', onFlushed = null, updater, reallyQuit = false;
-const quitNexus = () => { reallyQuit = true; mainWin.close(); };
+const quitNexus = () => { reallyQuit = true; if (mainWin && !mainWin.isDestroyed()) mainWin.close(); else app.quit(); };
+
+// Without this, Electron opens an error window for every mistake, and a repeating timer opens one after another.
+const told = new Set();
+process.on('uncaughtException', (e) => {
+  console.error(e);
+  if (quitting) { try { if (store?.timer) store.flush(); } catch {} return app.exit(); } // nothing may hold up closing, least of all an update
+  if (told.has(e.message)) return;
+  told.add(e.message);
+  if (!TEST) dialog.showErrorBox('Something went wrong in Nexus', String(e.stack || e));
+});
 let store, lib, tray, mainWin, barWin, quitting = false;
 const index = new SearchIndex();
 const dataDir = (...p) => path.join(app.getPath('userData'), ...p);
@@ -77,7 +88,7 @@ async function start() {
   watchLibrary();
   reindex();
   setInterval(reindex, 10 * 60 * 1000);
-  screen.on('display-metrics-changed', () => { placeSidebar(); if (full && mainWin.isVisible()) setFull(true); });
+  screen.on('display-metrics-changed', () => { placeSidebar(); if (full && !mainWin.isDestroyed() && mainWin.isVisible()) setFull(true); });
   screen.on('display-removed', placeSidebar);
 }
 
@@ -138,7 +149,7 @@ function freezeWhenIdle() {
   if (min && store.data.pin && !freeze.on && powerMonitor.getSystemIdleTime() >= min * 60) requestFreeze();
 }
 
-app.on('second-instance', () => { if (!freeze.on && mainWin) showMain(); });
+app.on('second-instance', () => { if (!freeze.on && mainWin && !mainWin.isDestroyed()) showMain(); });
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
 app.on('before-quit', (e) => { if (freeze.on && !freeze.sessionEnding) e.preventDefault(); else quitting = true; });
@@ -187,7 +198,7 @@ let raised = false, dialogs = 0;
 const desktop = () => store.data.settings.desktopMode;
 const inUse = (w) => (win32 ? win32.inFront(w) : BrowserWindow.getFocusedWindow() === w);
 function behind() {
-  if (!desktop() || freeze.on || dialogs || quitting || mainWin.isDestroyed() || !mainWin.isVisible() || mainWin.isMinimized()) return;
+  if (!desktop() || freeze.on || dialogs || quitting || mainWin.isDestroyed() || barGone() || !mainWin.isVisible() || mainWin.isMinimized()) return;
   if (inUse(mainWin)) { if (barWin.isVisible()) barWin.hide(); return; }
   if (barWin.isVisible()) return;
   raised = false;
@@ -262,10 +273,13 @@ function createSidebar() {
   barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) quitNexus(); } });
   barWin.on('show', () => { clearInterval(barPoll); barPoll = setInterval(pollBar, 60); });
   barWin.on('hide', () => { clearInterval(barPoll); barHover = false; dropBar(); send(barWin, 'hover', false); });
+  // Closing does not count as hiding, so what follows the mouse is stopped here too.
+  barWin.on('closed', () => { clearInterval(barPoll); clearInterval(barDrag?.timer); barDrag = null; });
 }
+const barGone = () => !barWin || barWin.isDestroyed();
 
 function placeSidebar() {
-  if (!barWin || barWin.isDestroyed()) return;
+  if (barGone()) return;
   const want = store.data.settings.sidebarDisplay;
   const a = (screen.getAllDisplays().find((d) => String(d.id) === String(want)) || screen.getPrimaryDisplay()).workArea;
   const { sidebarSide, sidebarOffset } = store.data.settings, off = Math.max(0, Math.min(sidebarOffset, a.width - BAR.win));
@@ -319,14 +333,14 @@ function dropBar() {
 
 /** Keep the bar above whatever else is open, including windows that are themselves always on top. */
 function raiseSidebar() {
-  if (freeze.on) return; // the freeze screen has to stay above it
+  if (freeze.on || barGone()) return; // the freeze screen has to stay above it
   const top = store.data.settings.sidebarOnTop;
   if (barWin.isAlwaysOnTop() !== top) barWin.setAlwaysOnTop(top, 'screen-saver');
   if (top && barWin.isVisible()) { if (win32) win32.topmost(barWin); else barWin.moveTop(); }
 }
 
 function pollBar() {
-  if (freeze.on) return;
+  if (freeze.on || barGone()) return;
   if (++pollBar.n % 16 === 0) raiseSidebar();
   if (barDrag) return;
   const c = screen.getCursorScreenPoint(), b = barWin.getBounds(), orb = orbOn();
@@ -508,7 +522,7 @@ async function serve(req) {
     // The library can hold anything, so only media is ever served from it, never pages or scripts.
     const abs = lib.abs(rel);
     if (!/^(image|video|audio)\//.test(MIME[extOf(abs)] || '')) return new Response('', { status: 415 });
-    if (u.host === 'thumb') return veiled(rel) ? blurred(await thumb(abs)) : sendFile(await thumb(abs), req);
+    if (u.host === 'thumb') return veiled(rel) ? blurred(await thumb(abs).catch(() => '')) : sendFile(await thumb(abs), req);
     if (u.host === 'file') return sendFile(abs, req);
   } catch {}
   return new Response('', { status: 404 });
@@ -542,18 +556,19 @@ async function blurred(file) {
 let thumbSlots = 4; const thumbQueue = [];
 async function thumb(abs) {
   const ext = extOf(abs);
-  if (['svg', 'gif', 'ico'].includes(ext) || !MIME[ext].startsWith('image/')) return abs;
+  if (['svg', 'gif', 'ico'].includes(ext) || MIME[ext].startsWith('audio/')) return abs;
+  const video = MIME[ext].startsWith('video/');
   const st = await fsp.stat(abs);
-  if (st.size < 120e3) return abs;
+  if (st.size < 120e3 && !video) return abs;
   const out = dataDir('thumbs', crypto.createHash('sha1').update(abs + st.mtimeMs + st.size).digest('hex') + (ext === 'png' ? '.png' : '.jpg'));
   if (fs.existsSync(out)) return out;
   if (!thumbSlots) await new Promise((r) => thumbQueue.push(r)); else thumbSlots--;
   try {
     const img = await nativeImage.createThumbnailFromPath(abs, { width: 480, height: 480 });
-    if (img.isEmpty()) return abs;
+    if (img.isEmpty()) { if (video) throw new Error('no picture'); return abs; }
     await fsp.writeFile(out, ext === 'png' ? img.toPNG() : img.toJPEG(84));
     return out;
-  } catch { return abs; } finally { const n = thumbQueue.shift(); if (n) n(); else thumbSlots++; }
+  } catch (e) { if (video) throw e; return abs; } finally { const n = thumbQueue.shift(); if (n) n(); else thumbSlots++; }
 }
 
 // ───────────────────────── library watching and search index
@@ -683,6 +698,16 @@ async function takeIcon(src) {
   const name = `own-${id()}.${extOf(src)}`;
   await fsp.copyFile(src, dataDir('icons', name));
   return name;
+}
+
+const openWindows = () => (win32 ? win32.windows() : TEST ? global.nexusTest.windows || [] : []);
+/** What an icon really starts. Shortcuts are read once and then remembered. */
+const shortcuts = new Map();
+function starts(a) {
+  if (!/\.lnk$/i.test(a.target)) return { exe: a.target, args: a.args };
+  if (!shortcuts.has(a.target)) { let l = {}; try { l = shell.readShortcutLink(a.target); } catch {} shortcuts.set(a.target, { exe: l.target || '', args: l.args || '' }); }
+  const l = shortcuts.get(a.target);
+  return { exe: l.exe, args: `${l.args} ${a.args || ''}` };
 }
 
 /** Split a typed argument string the way a Windows shortcut would. */
@@ -919,8 +944,9 @@ const api = {
 
   // standing in for the Windows desktop and taskbar
   windows: async () => {
-    const list = win32 ? win32.windows() : TEST ? global.nexusTest.windows || [] : [];
-    return Promise.all(list.map(async (w) => { const mine = w.exe && store.data.apps.find((a) => a.target.toLowerCase() === w.exe.toLowerCase()); return { ...w, icon: mine?.icon || mine?.auto || (w.exe ? await shownIcon(w.exe) : null), color: mine?.color || null, app: mine?.id || null, name: w.exe ? path.win32.parse(w.exe).name : '' }; }));
+    const list = openWindows(), owner = new Map();
+    for (const a of store.data.apps) { const w = windowOf(starts(a), list); for (const x of w ? list : []) if (x.exe === w.exe && !owner.has(x.id)) owner.set(x.id, a); }
+    return Promise.all(list.map(async (w) => { const mine = owner.get(w.id); return { ...w, icon: mine?.icon || mine?.auto || (w.exe ? await shownIcon(w.exe).catch(() => null) : null), color: mine?.color || null, app: mine?.id || null, name: w.exe ? path.win32.parse(w.exe).name : '' }; }));
   },
   windowDo: (wid, what) => { if (!['activate', 'minimize', 'close'].includes(what)) throw new Error('Not allowed.'); if (TEST) global.nexusTest.did = [wid, what]; if (!win32) return; if (what === 'activate' && !desktop() && mainWin.isVisible()) showSidebar(); win32[what](wid); },
   media: (what) => { const vk = { play: 0xb3, next: 0xb0, prev: 0xb1, mute: 0xad, down: 0xae, up: 0xaf }[what]; if (!vk) throw new Error('Not allowed.'); if (TEST) global.nexusTest.media = what; win32?.tap(vk); },
@@ -1048,14 +1074,18 @@ const api = {
   removeApp: (appId) => store.update((d) => { d.apps = d.apps.filter((x) => x.id !== appId); }),
   // Only the icons that were named change places, so sorting one page leaves the others alone.
   orderApps: (ids) => store.update((d) => { const next = ids.map((x) => d.apps.find((a) => a.id === x)).filter(Boolean); d.apps = d.apps.map((a) => (ids.includes(a.id) ? next.shift() : a)); }),
-  launch: async (appId) => {
+  /** Goes to the program's open window if it has one. `fresh` always starts a new one. */
+  launch: async (appId, fresh) => {
     const a = store.data.apps.find((x) => x.id === appId);
     if (!a) throw new Error('That icon no longer exists.');
-    await open(a.target, a.args);
+    const there = !fresh && windowOf(starts(a), openWindows());
+    if (there) { if (desktop() && raised) { raised = false; win32?.bottom(mainWin); } if (TEST) global.nexusTest.did = [there.id, 'activate']; win32?.activate(there.id); }
+    else await open(a.target, a.args);
     store.update(() => { a.launches++; a.last = Date.now(); });
     countDay();
     const then = store.data.settings.afterLaunch;
     if (then !== 'stay' && mainWin.isVisible()) setTimeout(() => (then === 'sidebar' ? showSidebar() : mainWin.minimize()), 500);
+    return there ? 'switched' : 'opened';
   },
 
   // files
@@ -1078,7 +1108,7 @@ const api = {
   relOf: (abs) => lib.rel(abs),
   togglePin: (rel) => store.update((d) => { d.pins = d.pins.includes(rel) ? d.pins.filter((x) => x !== rel) : [rel, ...d.pins]; }),
   pinned: async () => (await Promise.all(store.data.pins.map((r) => lib.entry(lib.abs(r), r).catch(() => null)))).filter(Boolean),
-  pickFiles: (kind) => pick({ properties: ['openFile', 'multiSelections'], filters: kind === 'photos' ? [{ name: 'Images and .zip', extensions: ['zip', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'jfif'] }] : [] }),
+  pickFiles: (kind) => pick({ properties: ['openFile', 'multiSelections'], filters: kind === 'photos' ? [{ name: 'Images, videos and .zip', extensions: ['zip', 'mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'jfif'] }] : [] }),
   pickFolder: () => pick({ properties: ['openDirectory', 'multiSelections'] }),
   import: (paths, dest) => lib.importPaths(paths, dest),
 
@@ -1096,8 +1126,8 @@ const api = {
   },
   album: (rel) => lib.album(rel, store.data.settings.numbering),
   /** Every picture in the library, the newest here first. A copied picture keeps its old date, so when it arrived counts too. */
-  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => f.kind === 'image').sort((a, b) => at(b) - at(a)); },
-  latestPhotos: async (n, from = '*') => (await api.photos()).filter((f) => !f.cloud && !veiled(f.rel) && (from === '*' || path.posix.dirname(f.rel) === (from || '.') || (from && f.rel.startsWith(from + '/')))).slice(0, n),
+  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => f.kind === 'image' || f.kind === 'video').sort((a, b) => at(b) - at(a)); },
+  latestPhotos: async (n, from = '*') => (await api.photos()).filter((f) => f.kind === 'image' && !f.cloud && !veiled(f.rel) && (from === '*' || path.posix.dirname(f.rel) === (from || '.') || (from && f.rel.startsWith(from + '/')))).slice(0, n),
   importPhotos: async (paths, dest) => {
     const zips = paths.filter((p) => /\.zip$/i.test(p)), rest = paths.filter((p) => !/\.zip$/i.test(p));
     let last = null;
@@ -1113,7 +1143,18 @@ const api = {
 
   // documents
   docs: () => lib.docs(),
-  newDoc: (name, body) => lib.createDoc(name, body),
+  newDoc: (name, body, as) => lib.createDoc(name, body, (as || store.data.settings.newDocAs) === 'txt' ? 'txt' : 'html'),
+  /** From plain text to a document with formatting. Nothing is lost that way, so the text file goes to the Recycle Bin. */
+  formatDoc: async (rel, html) => {
+    const old = lib.own(rel), to = await lib.createDoc(path.parse(old).name, html, 'html', path.posix.dirname(rel));
+    await shell.trashItem(old); repoint(rel, to); lib.fresh();
+    return to;
+  },
+  /** Whether a picture moves. A GIF counts as moving; a .webp says so at its start. */
+  moves: async (rel) => {
+    if (extOf(rel) !== 'webp') return extOf(rel) === 'gif';
+    const f = await fsp.open(lib.abs(rel)); try { const b = Buffer.alloc(21); await f.read(b, 0, 21, 0); return b.toString('latin1', 12, 16) === 'VP8X' && !!(b[20] & 2); } finally { await f.close(); }
+  },
   readDoc: async (rel) => { const d = await lib.readDoc(rel); if (d.type !== 'external') remember({ rel, name: path.posix.basename(rel), kind: 'doc' }); return d; },
   writeDoc: (rel, type, body, crlf) => lib.writeDoc(rel, type, body, crlf),
   exportDoc: async (name, format, body) => {

@@ -65,7 +65,7 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     // The picture on a program can be made bigger or smaller, and the card shows it.
     await p.getByRole('menuitem', { name: /Edit name/ }).click(); await p.getByLabel('Image size').fill('1.5'); await sleep(200); await shot('38-image-size'); await p.getByRole('button', { name: 'Save changes' }).click(); await until(async () => (await saved()).apps.find((x) => x.name === 'Writer').zoom === 1.5); await until(async () => /1\.5/.test(await icon.locator('img').getAttribute('style')));
     await p.locator('.p-off').click(); assert.equal(await t(() => global.nexusTest.power), undefined); await p.getByRole('dialog').getByRole('button', { name: 'Shut down' }).click(); await until(async () => (await t(() => global.nexusTest.power)) === 'off'); await assert.rejects(call('power', 'constructor'), /Not allowed/);
-    await p.getByLabel('Note', { exact: true }).fill('buy a lantern'); await until(async () => (await saved()).note === 'buy a lantern'); await sleep(2600); await shot('34-home');
+    await p.getByLabel('Note', { exact: true }).fill('buy a lantern'); await until(async () => (await saved()).note === 'buy a lantern'); await sleep(2600); await shot('34-home'); await call('settings', { home: { layout: 'orbit' } }); await p.locator('.orbit').waitFor(); if (!WIN) await p.locator('.open-bar li', { hasText: 'Inbox' }).waitFor(); await sleep(700); await shot('49-orbit'); await call('settings', { home: { layout: 'deck' } }); await p.locator('.deck').waitFor();
     await nav('Make wide'); await p.locator('.rail.wide').waitFor(); await nav('Make narrow');
   });
   await step('pictures can be hidden, and thumbnails chosen', async () => {
@@ -84,6 +84,22 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     await nav('Pictures'); await p.getByRole('radio', { name: 'All pictures' }).click(); await p.locator('.photos-grid button[title="Loose.jpg"]').waitFor(); assert.equal(await p.locator('.photos-grid button').count(), (await call('photos')).length); await sleep(500); await shot('42-all-pictures');
     await p.locator('.photos-grid button[title="Loose.jpg"]').click(); await p.getByRole('dialog', { name: 'Loose.jpg' }).waitFor(); await p.keyboard.press('Escape'); await p.getByRole('radio', { name: 'Folders' }).click(); await p.locator('.albums').waitFor();
   });
+  await step('GIFs and videos stand still until asked, and pictures can be numbered', async () => {
+    fs.copyFileSync('tests/media/moving.gif', at('src/moving.gif')); fs.copyFileSync('tests/media/clip.webm', at('src/clip.webm')); await call('import', [at('src/moving.gif'), at('src/clip.webm'), at('src/Harbor.jpg')], 'Pictures/Moving');
+    await nav('Pictures'); await p.locator('.albums button', { hasText: 'Moving' }).click(); const g = p.locator('.photos-grid'), tile = (n) => g.locator(`button[title="${n}"]`); await tile('clip.webm').waitFor(); await tile('moving.gif').locator('canvas').waitFor(); await sleep(900);
+    assert.equal(await g.locator('video[autoplay]').count(), 0); await shot('43-still'); assert.equal(await g.locator('.num').count(), 0); await p.getByRole('switch', { name: 'Numbers' }).click(); await until(async () => (await g.locator('.num').count()) === 3); assert.equal((await saved()).settings.numbering, 'always');
+    await p.getByRole('switch', { name: 'Play GIFs and videos' }).click(); await until(() => g.locator('video').evaluate((v) => !v.paused && v.currentTime > 0)); await tile('moving.gif').locator('img').waitFor(); await shot('44-playing'); await p.getByRole('switch', { name: 'Play GIFs and videos' }).click(); await until(async () => (await g.locator('video[autoplay]').count()) === 0); await p.getByRole('switch', { name: 'Numbers' }).click(); await until(async () => (await g.locator('.num').count()) === 0);
+    await tile('clip.webm').click(); await until(() => p.locator('.stage video').evaluate((v) => !v.paused)); await p.keyboard.press('ArrowRight'); await p.keyboard.press('ArrowRight'); await p.locator('.play-big').waitFor(); await p.locator('.play-big').click(); await p.locator('.stage > img').waitFor(); await p.keyboard.press('Escape'); await p.locator('.viewer').waitFor({ state: 'detached' });
+    // Files: nothing plays, not even what was opened, until Play is pressed.
+    await p.getByRole('button', { name: 'Open in Files' }).click(); const e = (n) => p.locator('.entry', { hasText: n }); await e('moving').locator('canvas').waitFor(); await sleep(600); assert.equal(await p.locator('.files video[autoplay], .ex-body video[autoplay]').count(), 0); await shot('45-files');
+    await e('clip').dblclick(); await p.locator('.stage video').waitFor(); await sleep(700); assert.equal(await p.locator('.stage video').evaluate((v) => v.paused), true); await p.keyboard.press('Escape'); await e('moving').dblclick(); await p.locator('.play-big').waitFor(); await p.keyboard.press('Escape');
+  });
+  await step('new documents are .txt files on a page that fills the window', async () => {
+    await p.keyboard.press('Control+n'); await p.locator('.ProseMirror').click(); await p.keyboard.type('First line'); await p.keyboard.press('Enter'); await p.keyboard.type('Second line'); const file = async () => path.join((await call('info')).library, 'Documents', 'Untitled.txt'); await until(async () => fs.existsSync(await file()) && fs.readFileSync(await file(), 'utf8') === 'First line\nSecond line');
+    const wide = () => p.evaluate(() => document.querySelector('.sheet').getBoundingClientRect().width / document.querySelector('.editor').getBoundingClientRect().width); assert.ok((await wide()) > .95, String(await wide())); await shot('46-document'); await p.getByRole('button', { name: 'Hide the list of documents' }).click(); await until(async () => !(await p.locator('.doc-list').count())); await shot('47-document-alone'); await p.getByRole('button', { name: 'Show the list of documents' }).click();
+    await p.getByRole('button', { name: 'Add formatting' }).click(); await p.getByLabel('Bold (Ctrl+B)').waitFor(); await until(async () => (await p.locator('.ProseMirror').innerText()).includes('Second line')); assert.ok(!fs.existsSync(await file())); await shot('48-formatted');
+    await p.getByRole('button', { name: 'Export' }).click(); await p.getByRole('button', { name: 'Save a .txt copy in Documents' }).click(); await until(async () => fs.existsSync(await file())); assert.equal(fs.readFileSync(await file(), 'utf8'), 'First line\nSecond line');
+  });
   await step('the sidebar can be dragged, and shrinks to a circle that can sit anywhere', async () => {
     await call('sidebar'); const s = await win('sidebar'), box = () => t(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('sidebar')).getBounds()), set = async () => (await saved()).settings;
     const { width: W, height: H } = await t(({ screen }) => screen.getPrimaryDisplay().workArea), off = Math.round(W * .3), cx = Math.round(W * .36), cy = Math.round(H * .7);
@@ -96,6 +112,7 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     input.drag(b.x + 48, b.y + 48, cx, cy); await until(async () => (await saved()).orb); await sleep(200); b = await box(); assert.ok(Math.abs(b.x + 48 - cx) < 12 && Math.abs(b.y + 48 - cy) < 12, JSON.stringify(b)); assert.equal((await set()).sidebarOrb, true, 'a drag does not open it');
     await call('dashboard'); await until(() => seen('main')); await call('sidebar'); await until(() => seen('sidebar')); await sleep(400); assert.deepEqual(await box(), b, 'it stays where it was put');
     input.drag(cx, cy); await s.locator('.dock').waitFor(); assert.equal((await set()).sidebarSide, 'left', 'opens at the side the circle is on'); assert.equal((await box()).width, 300);
+    if (!WIN) { const w = (await saved()).apps.find((x) => x.name === 'Writer').id; assert.equal(await call('launch', w), 'switched'); assert.equal((await t(() => global.nexusTest.did)).join(), '11,activate'); }
     await call('settings', { sidebarAutoOrb: true }); input.move(40, 500); await sleep(500); input.move(Math.round(W * .7), 500); await s.locator('.orb').waitFor(); await call('settings', { sidebarAutoOrb: false, sidebarOrb: false }); await s.locator('.dock').waitFor(); await call('dashboard'); await until(() => seen('main'));
   });
   await step('the passcode enters itself, and freezing from the sidebar stays still', async () => {
@@ -107,6 +124,17 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     const file = at('data/nexus.json'); await sleep(400); assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).pin.len, 6);
     await call('setPin', '4821', '482193'); await call('freeze'); f = await win('freeze'); await f.locator('.frost-core').waitFor(); await sleep(400); await f.keyboard.type('1111'); await f.getByText('not right').waitFor(); await f.keyboard.type('4821'); await until(() => !app.windows().includes(f));
     await call('dashboard'); await until(() => seen('main'));
+  });
+  await step('closing with the sidebar showing raises no errors', async () => {
+    const seen = await t(async ({ BrowserWindow, screen }) => {
+      const seen = [], wait = (ms) => new Promise((ok) => setTimeout(ok, ms)); process.on('uncaughtException', (e) => seen.push(e.message));
+      const b = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('view=sidebar')); b.show(); await wait(300); b.destroy(); await wait(1200);
+      // Giving the taskbar back changes the screen while the windows are going away.
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('view=main')).destroy();
+      for (const ev of ['display-metrics-changed', 'display-removed']) try { screen.emit(ev, {}, {}, []); } catch (e) { seen.push(e.message); }
+      return seen;
+    });
+    assert.deepEqual(seen, []);
   });
   console.log(errors.length ? 'page errors:\n' + [...new Set(errors)].join('\n') : 'no page errors'); await Promise.race([app.close().catch(() => {}), sleep(4000)]); process.exit();
 })();

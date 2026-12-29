@@ -309,7 +309,7 @@ class Library {
   async albums() {
     const byDir = new Map();
     for (const f of await this.walk()) {
-      if (f.kind !== 'image') continue;
+      if (f.kind !== 'image' && f.kind !== 'video') continue;
       const dir = path.posix.dirname(f.rel);
       if (!byDir.has(dir)) byDir.set(dir, []);
       byDir.get(dir).push(f);
@@ -320,7 +320,7 @@ class Library {
         rel: rel === '.' ? '' : rel,
         name: rel === '.' ? 'Library' : path.posix.basename(rel),
         parent: path.posix.dirname(rel).replace(/^(\.|Pictures)$/, '').replace(/^Pictures\//, ''),
-        count: imgs.length, covers: imgs.filter((i) => !i.cloud).slice(0, 3).map(({ rel, mtime }) => ({ rel, mtime })),
+        count: imgs.length, videos: imgs.filter((i) => i.kind === 'video').length, covers: imgs.filter((i) => !i.cloud).sort((a, b) => (a.kind === 'video') - (b.kind === 'video')).slice(0, 3).map(({ rel, mtime }) => ({ rel, mtime })),
         mtime: Math.max(...imgs.map((i) => i.mtime)),
       };
     }).sort((a, b) => collator.compare(a.rel, b.rel));
@@ -328,7 +328,7 @@ class Library {
 
   /** Images of one album in name order. Numbered when most file names carry a number. */
   async album(rel, numbering = 'auto') {
-    const images = (await this.list(rel)).filter((e) => e.kind === 'image').sort((a, b) => naturalCompare(a.name, b.name));
+    const images = (await this.list(rel)).filter((e) => e.kind === 'image' || e.kind === 'video').sort((a, b) => naturalCompare(a.name, b.name));
     const numbered = numbering === 'always' ? images.length > 0 : numbering === 'never' ? false : images.length > 0 && images.filter((i) => /\d/.test(path.parse(i.name).name)).length * 2 >= images.length;
     return { rel, name: rel.startsWith('@') ? path.basename(this.abs(rel)) : path.posix.basename(rel) || 'Library', numbered, images: images.map((im, i) => ({ ...im, n: i + 1 })) };
   }
@@ -362,13 +362,13 @@ class Library {
     await fsp.rename(tmp, p);
   }
 
-  async createDoc(name = 'Untitled', body = '') {
-    const dir = this.abs('Documents');
+  async createDoc(name = 'Untitled', body = '', ext = 'html', where = 'Documents') {
+    const dir = this.abs(where);
     await fsp.mkdir(dir, { recursive: true });
-    const p = await uniquePath(path.join(dir, safeName(name) + '.html'));
-    await fsp.writeFile(p, docHtml(path.parse(p).name, body), { flag: 'wx' });
+    const p = await uniquePath(path.join(dir, safeName(name) + '.' + ext));
+    await fsp.writeFile(p, ext === 'html' ? docHtml(path.parse(p).name, body) : body, { flag: 'wx' });
     this.fresh();
-    return under('Documents', p);
+    return under(where, p);
   }
 
   /** Unpack a .zip into its own new folder. Returns the folder. */

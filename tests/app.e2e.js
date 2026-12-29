@@ -76,11 +76,11 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await p.locator('.entry', { hasText: 'budget.xlsx' }).click({ button: 'right' }); await p.getByRole('menuitem', { name: 'Rename' }).waitFor(); await p.keyboard.press('Escape');
   });
   await step('document editor formats, saves and exports', async () => {
-    await p.keyboard.press('Control+n'); const ed = p.locator('.ProseMirror'); await ed.waitFor(); await ed.click();
+    await call('settings', { newDocAs: 'rich' }); await p.keyboard.press('Control+n'); const ed = p.locator('.ProseMirror'); await ed.waitFor(); await ed.click();
     const type = (t) => p.keyboard.type(t);
     await type('# The sword in the snow\n'); await type('Everyone in the valley knew the story, but only '); await p.getByLabel('Bold (Ctrl+B)').click(); await type('Mara'); await p.getByLabel('Bold (Ctrl+B)').click(); await type(' knew where the blade was buried.\n');
     await type('## Chapter list\n'); await type('1. The frozen pass\nThe lantern keeper\n\n'); await type('> Winter keeps what it is given.\n\n'); await type('[ ] Draft the ending\nCheck the map\n\n');
-    await p.getByLabel('Table', { exact: true }).click(); await p.getByText('3 columns, 3 rows').click(); await sleep(150); await type('Character'); await p.keyboard.press('Tab'); await type('Role'); await p.keyboard.press('Tab'); await type('Fate'); await p.keyboard.press('Tab'); await type('Mara'); await p.keyboard.press('Tab'); await type('Pathfinder');
+    await p.getByLabel('Table', { exact: true }).click(); await p.getByText('3 columns, 3 rows').click(); await p.waitForFunction(() => { const n = getSelection().anchorNode, e = n?.closest ? n : n?.parentElement; return document.activeElement?.closest('.ProseMirror') && e?.closest('th'); }); await sleep(150); await type('Character'); await p.keyboard.press('Tab'); await type('Role'); await p.keyboard.press('Tab'); await type('Fate'); await p.keyboard.press('Tab'); await type('Mara'); await p.keyboard.press('Tab'); await type('Pathfinder');
     await p.locator('.ProseMirror blockquote p').click({ clickCount: 3 }); await p.getByLabel('Font', { exact: true }).selectOption('Georgia'); await p.getByLabel('Font size').selectOption('20'); await p.getByLabel('Text color').click(); await p.getByLabel('#3b7ddd').click(); await p.getByLabel('Align center').click();
     await p.getByLabel('Highlight').click(); await p.getByLabel('#fff0a3').click();
     await p.locator('.ProseMirror li input').first().click();
@@ -128,7 +128,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     const size = (w, h) => app.evaluate(({ BrowserWindow }, [W, H]) => { const x = BrowserWindow.getAllWindows().find((v) => v.webContents.getURL().includes('main')); x.setResizable(true); x.setSize(W, H); }, [w, h]);
     for (const [w, h] of [[1920, 1080], [1600, 900], [1366, 768], [1280, 720], [1024, 768]]) for (const wide of [false, true]) {
       await size(w, h); await call('settings', { railWide: wide }); await sleep(600);
-      assert.deepEqual(await p.evaluate(() => { const c = [...document.querySelectorAll('.deck .card')].map((e) => [e.className, e.getBoundingClientRect()]), out = []; c.forEach(([n, a], i) => { if (a.right > innerWidth || a.width < 120 || a.height < 120) out.push(n + ' does not fit'); c.slice(i + 1).forEach(([m, b]) => { if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(n + ' on ' + m); }); }); if (c.length < 11) out.push('only ' + c.length + ' cards'); for (const e of document.querySelectorAll('.deck .controls, .deck .calendar, .deck .hero-main')) if (e.scrollHeight > e.clientHeight + 2) out.push(e.className + ' is cut off'); return out; }), [], `${w}x${h} ${wide}`);
+      assert.deepEqual(await p.evaluate(() => { const c = [...document.querySelectorAll('.deck .card')].map((e) => [e.className, e.getBoundingClientRect()]), out = []; c.forEach(([n, a], i) => { if (a.right > innerWidth || a.width < 120 || a.height < 120) out.push(n + ' does not fit'); c.slice(i + 1).forEach(([m, b]) => { if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(n + ' on ' + m); }); }); if (c.length < 10) out.push('only ' + c.length + ' cards'); for (const e of document.querySelectorAll('.deck .controls, .deck .calendar, .deck .hero-main')) if (e.scrollHeight > e.clientHeight + 2) out.push(e.className + ' is cut off'); return out; }), [], `${w}x${h} ${wide}`);
     }
     await call('settings', { railWide: false }); await size(1280, 720); await sleep(500); await shot('10b-deck-1280'); await size(1920, 1080);
     await call('settings', { home: { layout: 'orbit' } }); await sleep(500); await shot('01b-home-orbit');
@@ -167,7 +167,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     assert.ok(!app.windows().some((w) => w.url().includes('freeze'))); const s = await call('state'); assert.equal(s.apps.length, 16); assert.ok(s.hasPin); assert.ok(!JSON.stringify(s).includes('hash'));
   });
   await step('closing right after typing still saves', async () => {
-    await p.keyboard.press('Control+n'); await p.locator('.ProseMirror').click(); await p.keyboard.type('last words'); await p.getByRole('button', { name: 'Close Nexus' }).click(); await until(() => fs.readFileSync(lib('Documents/Untitled.html'), 'utf8').includes('last words'));
+    await call('settings', { newDocAs: 'txt' }); await p.keyboard.press('Control+n'); await p.locator('.ProseMirror').click(); await p.keyboard.type('last words'); await p.getByRole('button', { name: 'Close Nexus' }).click(); await until(() => fs.readFileSync(lib('Documents/Untitled.txt'), 'utf8') === 'last words');
   });
   console.log(errors.length ? 'page errors:\n' + [...new Set(errors)].join('\n') : 'no page errors'); console.log('shots in', shots);
   await Promise.race([app.close().catch(() => {}), sleep(5000)]); process.exit();

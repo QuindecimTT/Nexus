@@ -10,6 +10,7 @@ const enc = (rel) => rel.split('/').map(encodeURIComponent).join('/');
 // Which thumbnails are blurred or replaced. The app sets this whenever its state changes.
 let look = { veiled: [], covers: {} };
 export const setThumbs = (s) => { look = s; };
+export const hasCover = (rel) => !!look.covers[rel];
 export const isVeiled = (rel) => look.veiled.some((v) => rel === v || rel.startsWith(v + '/'));
 export const thumb = (e) => { const own = look.covers[e.rel], veil = isVeiled(e.rel) ? '&veil=1' : ''; return own ? `nexus://icon/${own}?own${veil}` : `nexus://thumb/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}${veil}`; };
 export const full = (e) => `nexus://file/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;

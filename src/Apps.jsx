@@ -69,7 +69,7 @@ export function useAppMenu() {
   const [menu, set] = useState(null);
   const open = (e, app) => { e.preventDefault(); e.stopPropagation(); set({ x: e.clientX, y: e.clientY, app }); };
   const node = menu && <MenuAt {...menu} onClose={() => set(null)} items={[
-    ['Open', Play, () => launch(menu.app)], ['Edit name, image or target', Pencil, () => editApp(menu.app)],
+    ['Open', Play, () => launch(menu.app)], ['Open a new window', AppWindow, () => launch(menu.app, true)], ['Edit name, image or target', Pencil, () => editApp(menu.app)],
     ...(/^\w[\w+.-]+:\/\//.test(menu.app.target) ? [] : [['Show in Explorer', FolderOpen, () => run(() => call('reveal', menu.app.target))]]), null,
     ['Remove icon', Trash2, () => confirm({ title: `Remove ${menu.app.name}?`, text: 'Only the icon is removed. The program itself is not touched.', ok: 'Remove icon', onDone: () => run(async () => { await call('removeApp', menu.app.id); toast('Icon removed.'); }) }), true],
   ]} />;

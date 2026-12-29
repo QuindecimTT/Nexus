@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Snowflake, Upload, X } from 'lucide-react';
 import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus, isVeiled } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
+import { Art, Still } from './Moving.jsx';
 import { Pick } from './ui.jsx';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
-import Deck from './Deck.jsx';
+import Deck, { OpenBar, useOpen } from './Deck.jsx';
 
 // Where icons sit: [ring, angle]. Filled nearest first, alternating sides.
 const SEATS = [[2, 0], [2, 180], [2, 38], [2, 142], [2, -38], [2, 218], [3, 0], [3, 180], [3, 35], [3, 145], [3, -35], [3, 215], [3, 66], [3, 114], [3, -66], [3, 246]];
@@ -145,14 +146,14 @@ export function Spotlight() {
   const show = (p) => go({ page: 'gallery', album: p.rel.split('/').slice(0, -1).join('/'), photo: p.rel });
   if (!n || grid) return (
     <section className="card spot-card"><header><h2>Latest pictures</h2><span className="grow" /><PhotosFrom /></header>
-      {n ? <div className="spot-grid">{pics.map((x) => <button key={x.rel} aria-label={`Open ${x.name}`} title={x.name} onClick={() => show(x)}><img src={thumb(x)} alt="" loading="lazy" /></button>)}</div>
+      {n ? <div className="spot-grid">{pics.map((x) => <button key={x.rel} aria-label={`Open ${x.name}`} title={x.name} onClick={() => show(x)}><Art e={x} play={state.settings.animate} /></button>)}</div>
         : pics && <button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>No pictures here</b><span>Add pictures or a .zip, or choose another folder</span></button>}
     </section>
   );
   const p = pics[at], folder = p.rel.split('/').slice(0, -1);
   return (
     <section className="card spotlight has">
-      <button className="spot" aria-label={`Open ${p.name}`} onClick={() => show(p)}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />)}</button>
+      <button className="spot" aria-label={`Open ${p.name}`} onClick={() => show(p)}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && (/\.(gif|webp)$/i.test(x.rel) && !state.settings.animate ? <Still key={x.rel} src={full(x)} max={1200} className={k === at ? 'on' : ''} /> : <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />))}</button>
       <div className="spot-from"><PhotosFrom /></div>
       <div className="spot-info"><small>Latest pictures</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: folder.join('/') })}>{folder[folder.length - 1] || 'Library'}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
     </section>
@@ -169,7 +170,7 @@ export function Recent({ card }) {
     <section className={'recent' + (card ? ' card' : '')}>
       <header><h2>Pick up again</h2><div className="tabs">{[['recent', 'Recent'], ['pinned', 'Pinned']].map(([k, t]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div><span className="grow" />
         <button className="white" onClick={newDoc}><FilePlus2 size={15} />New document</button><button className="pillb" onClick={add}><Upload size={15} />Add files</button><button className="pillb" onClick={() => run(() => call('sidebar'))}><PanelLeftClose size={15} />Shrink</button><button className="pillb ice" onClick={() => run(() => call('freeze'))}><Snowflake size={15} />Freeze</button></header>
-      {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path} style={{ '--c': (KIND[r.kind] || KIND.file)[2] }}><button onClick={() => openEntry(r)}>{r.kind === 'image' && r.rel ? <img src={thumb({ ...r, mtime: r.mtime || r.at })} alt="" /> : <span className="big-kind"><KindIcon kind={r.kind} size={92} /></span>}<span className="tag">{(KIND[r.kind] || KIND.file)[1]}</span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button></li>)}</ul>
+      {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path} style={{ '--c': (KIND[r.kind] || KIND.file)[2] }}><button onClick={() => openEntry(r)}>{r.kind === 'image' && r.rel ? <Art e={{ ...r, mtime: r.mtime || r.at }} /> : <span className="big-kind"><KindIcon kind={r.kind} size={92} /></span>}<span className="tag">{(KIND[r.kind] || KIND.file)[1]}</span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button></li>)}</ul>
         : <p className="none">{tab === 'recent' ? 'Files and documents you open will wait for you here.' : 'Pin a file or folder from its right-click menu to keep it here.'}</p>}
     </section>
   );
@@ -178,13 +179,17 @@ export function Recent({ card }) {
 export default function Home() {
   const { state } = useNexus(), h = state.settings.home;
   if (h.layout === 'deck') return <Deck />;
+  return <OrbitHome h={h} />;
+}
+function OrbitHome({ h }) {
+  const [open, act] = useOpen(h.openBar);
   const left = h.system || h.tasks || h.week, right = h.calendar || h.spotlight;
   return (
     <div className={`home${left ? ' has-l' : ''}${right ? ' has-r' : ''}`}>
       <Orbit />
       {left && <div className="side l">{h.system && <System />}{h.week && <Week />}{h.tasks && <Tasks />}</div>}
       {right && <div className="side r">{h.calendar && <Calendar />}{h.spotlight && <Spotlight />}</div>}
-      {h.recent && <Recent />}
+      {(h.openBar || h.recent) && <div className="home-low">{h.openBar && <OpenBar open={open} act={act} />}{h.recent && <Recent />}</div>}
     </div>
   );
 }

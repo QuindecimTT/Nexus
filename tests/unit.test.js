@@ -193,3 +193,30 @@ test('icons are read out of .ico and .exe files, and found next to a launcher', 
   assert.ok((await icons.iconFor(path.join(d, 'Discord', 'Update.exe'))).png); assert.equal((await icons.iconFor(path.join(app, 'Discord.exe'))).size, 256); assert.equal((await icons.besideExe(path.join(d, 'Discord', 'Update.exe'))).p, path.join(d, 'Discord', 'app.png'));
   fs.writeFileSync(path.join(d, 'plain.exe'), 'MZ'); assert.equal(await icons.iconFor(path.join(d, 'plain.exe')), null);
 });
+
+test('an icon finds the window its program already has', () => {
+  const { windowOf } = require('../electron/match'), w = (id, exe) => ({ id, exe }), id = (a, list) => windowOf(a, list)?.id;
+  const brave = 'C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe', open = [w(1, 'C:\\x\\other.exe'), w(2, brave), w(3, brave)];
+  assert.equal(id({ exe: brave.toUpperCase() }, open), 2, 'the one used last'); assert.equal(id({ exe: brave, args: '--profile-directory="Default"' }, open), 2);
+  assert.equal(id({ exe: brave, args: '--app-id=abc' }, open), undefined, 'a web app is not the browser'); assert.equal(id({ exe: brave }, [w(1, 'C:\\x\\other.exe')]), undefined);
+  assert.equal(id({ exe: 'C:\\U\\Discord\\Update.exe', args: '--processStart Discord.exe' }, [w(1, 'C:\\U\\Slack\\Update.exe'), w(2, 'C:\\U\\Discord\\app-1.0.9\\Discord.exe')]), 2);
+  assert.equal(id({ exe: 'C:\\Steam\\steam.exe' }, [w(1, 'C:\\Steam\\bin\\cef\\steamwebhelper.exe')]), 1); assert.equal(id({ exe: 'C:\\Windows\\System32\\notepad.exe' }, [w(1, 'C:\\Program Files\\WindowsApps\\N\\Notepad\\Notepad.exe')]), 1);
+  assert.equal(id({ exe: 'C:\\A\\launcher.exe' }, [w(1, 'C:\\B\\launcher.exe')]), undefined); assert.equal(id({ exe: 'C:\\O\\WINWORD.EXE' }, [w(1, 'C:\\O\\EXCEL.EXE')]), undefined); assert.equal(id({ exe: 'steam://run/1' }, open), undefined);
+});
+
+test('an update downloads in pieces, carries on after a break, and copes with a server that has no pieces', async () => {
+  const { Updater } = require('../electron/updates'), http = require('http'), crypto = require('crypto');
+  const data = crypto.randomBytes(9e6), sha = crypto.createHash('sha256').update(data).digest('hex'); let ranges = 0, broken = 0, plain = false, stuck = 0;
+  const srv = http.createServer((q, r) => {
+    const m = !plain && /bytes=(\d+)-(\d+)/.exec(q.headers.range || ''), b = m ? data.subarray(+m[1], +m[2] + 1) : data; if (m) ranges++;
+    r.writeHead(m ? 206 : 200, { 'content-length': b.length });
+    if (m && ranges === 3) { broken++; r.write(b.subarray(0, 5000)); return setTimeout(() => r.destroy(), 30); }
+    if (m && ranges === 4) { stuck++; return r.write(b.subarray(0, 5000)); }
+    r.end(b);
+  });
+  await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
+  const make = (s) => { const dir = path.join(tmp(), 'update'), u = new Updater({ version: '1.0.0', dir, fetch }); u.patience = 700; u.file = { name: 'a.exe', url: `http://127.0.0.1:${srv.address().port}/a.exe`, size: data.length, sha: s }; u.state = { status: 'available' }; return u; };
+  assert.ok(fs.readFileSync(await make(sha).download()).equals(data)); assert.ok(ranges >= 8 && broken === 1 && stuck === 1, String([ranges, broken, stuck]));
+  await assert.rejects(make('0'.repeat(64)).download(), /did not match/);
+  plain = true; assert.ok(fs.readFileSync(await make(sha).download()).equals(data)); srv.closeAllConnections(); srv.close();
+});

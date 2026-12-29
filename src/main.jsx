@@ -118,13 +118,13 @@ function Main() {
   useEffect(() => { if (arrive) shell.current?.animate([{ opacity: 0, transform: 'translateX(-48px) scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' }); }, [arrive]);
 
   const newDoc = useCallback(() => run(async () => go({ page: 'docs', doc: await call('newDoc', 'Untitled') })), []);
-  const launch = useCallback((a) => run(async () => { await call('launch', a.id); toast(`Opening ${a.name}`); }), []);
+  const launch = useCallback((a, fresh) => run(async () => { if ((await call('launch', a.id, fresh === true)) !== 'switched') toast(`Opening ${a.name}`); }), []);
   /** Open anything: library entries inside Nexus when it can show them, everything else in its own program. */
   const openEntry = useCallback((e) => run(async () => {
     if (e.rel === undefined || e.rel === null) return call('openExternalPath', e.path);
     const parent = e.rel.split('/').slice(0, -1).join('/');
     if (e.kind === 'folder' || e.dir) return go({ page: e.rel.startsWith('@') ? 'pc' : 'files', rel: e.rel });
-    if (e.kind === 'image') { call('remember', e.rel, 'image'); return go({ page: 'gallery', album: parent, photo: e.rel }); }
+    if (e.kind === 'image') { call('remember', e.rel, 'image'); return go({ page: 'gallery', album: parent, photo: e.rel, quiet: !stateRef.current.settings.files.autoplay }); }
     if (e.kind === 'doc' && !(e.rel.startsWith('@') && stateRef.current.settings.files.docsIn === 'windows')) return go({ page: 'docs', doc: e.rel });
     if ((e.kind === 'video' && /\.(mp4|webm|m4v)$/i.test(e.name)) || e.kind === 'audio') { call('remember', e.rel, e.kind); return setMedia(e); }
     await call('openFile', e.rel);
@@ -148,7 +148,7 @@ function Main() {
         <main><TopBar route={route} full={full} act={act} h24={state.settings.clock24} onSearch={() => setPalette(true)} /><div className="view" key={route.page + (route.page === 'board' ? route.tab : '')}><Page route={route} /></div></main>
       </div>
       {palette && <div className="palette-wrap" onMouseDown={(e) => e.target === e.currentTarget && setPalette(false)}><Search autoFocus onDone={() => setPalette(false)} /></div>}
-      {media && <Viewer items={[media]} start={0} onClose={() => setMedia(null)} />}
+      {media && <Viewer items={[media]} start={0} quiet={!state.settings.files.autoplay} onClose={() => setMedia(null)} />}
       {editing && <AppEditor app={editing} onClose={() => setEditing(null)} />}
       {tabForm && <TabEditor tab={tabForm} onClose={() => setTabForm(null)} />}
       {syncing && <SyncDialog rel={syncing} onClose={() => setSyncing(null)} />}

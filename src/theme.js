@@ -16,6 +16,6 @@ export function applyLook(s) {
   const e = document.documentElement, set = (k, v) => e.style.setProperty(k, v);
   set('--accent', accentOf(s)); sceneOf(s).forEach((c, i) => set('--c' + (i + 1), c));
   set('--glow', s.glow); set('--tile', s.tileSize + 'px'); set('--bar-alpha', s.sidebarOpacity);
-  set('--doc-font', s.docFont || "'Figtree Variable'"); set('--doc-size', s.docSize + 'px'); set('--doc-width', s.pageWidth + 'px');
+  set('--doc-font', s.docFont || "'Figtree Variable'"); set('--doc-size', s.docSize + 'px'); set('--doc-width', (s.pageFill ? 'none' : s.pageWidth + 'px'));
   Object.assign(e.dataset, { motion: s.motion, corners: s.corners, glass: s.glass ? 'on' : 'off', wall: s.wallpaper ? 'on' : 'off' });
 }
