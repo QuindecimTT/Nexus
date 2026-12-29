@@ -11,7 +11,7 @@
     "start": "vite build && electron .",
     "test": "node --test tests/unit.test.js",
     "test:app": "vite build && node tests/app.e2e.js",
-    "dist": "vite build && electron-builder --win --x64 && node build/installer.js"
+    "dist": "vite build && electron-builder --win --x64 --publish never && node build/installer.js"
   },
   "dependencies": {
     "@turbodocx/html-to-docx": "^1.25.0",

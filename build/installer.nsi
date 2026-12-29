@@ -4,7 +4,7 @@ Unicode true
 !include "x64.nsh"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NexusDashboard"
 Name "Nexus"
-OutFile "release/Nexus-Setup-${VERSION}.exe"
+OutFile "release\Nexus-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\Nexus Dashboard"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
@@ -15,8 +15,8 @@ VIAddVersionKey "ProductName" "Nexus"
 VIAddVersionKey "FileDescription" "Nexus dashboard setup"
 VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" ""
-!define MUI_ICON "build/icon.ico"
-!define MUI_UNICON "build/icon.ico"
+!define MUI_ICON "build\icon.ico"
+!define MUI_UNICON "build\icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\Nexus.exe"
 !define MUI_FINISHPAGE_RUN_TEXT "Open Nexus now"
 !define MUI_WELCOMEPAGE_TITLE "Install Nexus"
@@ -50,7 +50,7 @@ Section
   !insertmacro NOT_RUNNING
   RMDir /r "$INSTDIR\resources"
   SetOutPath "$INSTDIR"
-  File /r "release/win-unpacked/*"
+  File /r "release\win-unpacked\*"
   WriteUninstaller "$INSTDIR\Uninstall Nexus.exe"
   CreateShortcut "$DESKTOP\Nexus.lnk" "$INSTDIR\Nexus.exe"
   CreateShortcut "$SMPROGRAMS\Nexus.lnk" "$INSTDIR\Nexus.exe"

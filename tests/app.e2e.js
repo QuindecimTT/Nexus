@@ -16,7 +16,7 @@ let app, errors = [];
 // A pretend GitHub: `release` is what the newest release looks like, or null for none.
 let release = null; const setup = crypto.randomBytes(300000);
 const gh = http.createServer((q, r) => { if (q.url.endsWith('.exe')) return r.end(setup); r.statusCode = release ? 200 : 404; r.end(JSON.stringify(release || {})); }).listen(0, '127.0.0.1');
-const step = async (name, fn) => { try { await fn(); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', String(e.stack).split('\n').slice(0, 18).join('\n     ')); process.exitCode = 1; } };
+const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).then(() => { throw new Error('took over a minute'); })]); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', String(e.stack).split('\n').slice(0, 18).join('\n     ')); process.exitCode = 1; } };
 const until = async (fn, ms = 6000) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timed out: ' + fn); await sleep(80); } };
 async function launch() {
   app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', '.'], env: { ...process.env, NEXUS_TEST_DIR: dir, NEXUS_TEST_UPDATES: 'http://127.0.0.1:' + gh.address().port, NODE_OPTIONS: '' } });
