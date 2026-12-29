@@ -22,7 +22,8 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   ok('Windows key and Alt+Tab do nothing while frozen', (await front()).startsWith('freeze'), await front());
   ok('freeze covers the whole screen', await app.evaluate(({ BrowserWindow, screen }) => { const d = screen.getPrimaryDisplay().bounds, b = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('freeze')).getBounds(); return b.width === d.width && b.height === d.height && b.x === 0 && b.y === 0; }));
   const now = await app.evaluate(({ screen }) => screen.getCursorScreenPoint()); ok('mouse did not move while frozen', now.x === at.x && now.y === at.y, JSON.stringify([at, now]));
-  input.type('4821'); input.key('Return'); await sleep(1500); ok('passcode still works', !app.windows().includes(f)); input.nudge(30, 30); await sleep(300);
+  ok('input is blocked by Windows itself', await app.evaluate(() => global.nexusTest.win32.active));
+  input.type('4821'); await sleep(300); console.log('typed', await f.evaluate(() => document.querySelectorAll('.dots .on').length)); input.key('Return'); await sleep(1500); ok('passcode still works', !app.windows().includes(f)); input.nudge(30, 30); await sleep(300);
   const after = await app.evaluate(({ screen }) => screen.getCursorScreenPoint()); ok('mouse works again afterwards', after.x !== now.x, JSON.stringify(after)); grab('6-unfrozen');
   process.kill(await app.evaluate(() => process.pid)); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

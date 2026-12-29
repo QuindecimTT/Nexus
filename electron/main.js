@@ -214,6 +214,7 @@ function createTray() {
 // ───────────────────────── freeze
 // Lives only in this object. Closing or restarting Nexus always starts unfrozen.
 
+if (TEST) global.nexusTest = { win32 };
 const freeze = { on: false, wins: [], fails: 0, until: 0, sessionEnding: false };
 const FREEZE_KEYS = ['Escape', 'Alt+Tab', 'Alt+Shift+Tab', 'Alt+F4', 'Alt+Escape', 'Alt+Space', 'Control+Escape', 'Control+Shift+Escape',
   'Super+D', 'Super+E', 'Super+M', 'Super+R', 'Super+S', 'Super+Tab', 'Super+X', 'Super+I', 'F11', 'PrintScreen'];
@@ -250,8 +251,8 @@ async function startFreeze() {
   coverScreens();
   freeze.timer = setInterval(holdFreeze, 250);
   // Give the cover a moment to appear and hide the pointer, then stop all input reaching Windows.
-  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); freeze.blocked = win32.block(); }, 700);
-  freeze.renew = setInterval(() => freeze.blocked && win32.renew(), 5000);
+  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); win32.block(); }, 700);
+  freeze.renew = setInterval(() => win32?.renew(), 5000);
 }
 
 function coverScreens() {
@@ -303,7 +304,7 @@ function holdFreeze() {
 function endFreeze() {
   freeze.on = false;
   clearInterval(freeze.timer); clearInterval(freeze.renew);
-  win32?.unblock(); freeze.blocked = false;
+  win32?.unblock();
   for (const k of FREEZE_KEYS) { try { globalShortcut.unregister(k); } catch {} }
   for (const w of freeze.wins) if (!w.isDestroyed()) w.destroy();
   freeze.wins = []; freeze.shots = {};
