@@ -1,0 +1,606 @@
+const { app, BrowserWindow, ipcMain, protocol, net, shell, dialog, screen, globalShortcut, Tray, Menu, nativeImage, desktopCapturer, session } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const fsp = fs.promises;
+const os = require('os');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
+const { Readable } = require('stream');
+const { Store } = require('./store');
+const { Library, kindOf, extOf, safeName, docHtml } = require('./library');
+const { SearchIndex } = require('./search');
+const { Updater, PAGE } = require('./updates');
+
+const TEST = !app.isPackaged && process.env.NEXUS_TEST_DIR;
+app.setPath('userData', TEST ? path.join(TEST, 'data') : path.join(app.getPath('appData'), 'Nexus Dashboard'));
+app.setAppUserModelId('com.nexus.dashboard');
+const DIST = path.join(__dirname, '..', 'dist');
+const ICON = path.join(DIST, 'icon.png');
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else app.whenReady().then(start);
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'nexus', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
+
+let onFlushed = null, updater;
+let store, lib, tray, mainWin, barWin, quitting = false;
+const index = new SearchIndex();
+const dataDir = (...p) => path.join(app.getPath('userData'), ...p);
+const id = () => crypto.randomBytes(6).toString('hex');
+
+// ───────────────────────── start-up
+
+async function start() {
+  store = new Store(dataDir('nexus.json'));
+  fs.mkdirSync(dataDir('icons'), { recursive: true });
+  fs.mkdirSync(dataDir('thumbs'), { recursive: true });
+  lib = new Library(TEST ? path.join(TEST, 'library') : path.join(app.getPath('home'), 'Nexus Library'));
+  if (!store.data.settings.searchFolders) {
+    const dirs = TEST ? [] : ['desktop', 'documents', 'downloads', 'pictures'].map((d) => { try { return app.getPath(d); } catch { return null; } });
+    store.data.settings.searchFolders = [...new Set(dirs.filter(Boolean))];
+  }
+  store.onChange = () => broadcast('state', store.view());
+
+  const fake = TEST && process.env.NEXUS_TEST_UPDATES; // a pretend GitHub, for the tests only
+  updater = new Updater({ version: app.getVersion(), dir: dataDir('update'), fetch: (u, o) => net.fetch(u, o), onChange: (s) => broadcast('update', s), ...(fake && { api: fake, downloads: fake }) });
+
+  protocol.handle('nexus', serve);
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(['pointerLock', 'keyboardLock', 'fullscreen'].includes(perm)));
+  Menu.setApplicationMenu(null);
+
+  const hidden = process.argv.includes('--sidebar') || store.data.settings.startIn === 'sidebar';
+  createMain(!hidden);
+  createSidebar();
+  if (hidden) showSidebar();
+  createTray();
+
+  globalShortcut.register('Control+Alt+Space', () => { if (!freeze.on) (mainWin.isVisible() && mainWin.isFocused() ? showSidebar() : showMain()); });
+  globalShortcut.register('Control+Alt+L', () => { if (!freeze.on) requestFreeze(); });
+
+  watchLibrary();
+  reindex();
+  setInterval(reindex, 10 * 60 * 1000);
+  screen.on('display-metrics-changed', placeSidebar);
+  screen.on('display-removed', placeSidebar);
+}
+
+app.on('second-instance', () => { if (!freeze.on && mainWin) showMain(); });
+app.on('window-all-closed', () => app.quit());
+app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store?.timer) store.flush(); });
+app.on('before-quit', (e) => { if (freeze.on && !freeze.sessionEnding) e.preventDefault(); else quitting = true; });
+
+const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false };
+
+function guard(win) {
+  win.webContents.on('will-navigate', (e) => e.preventDefault());
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^(https?|mailto):/i.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+}
+const page = (view) => `nexus://app/index.html?view=${view}`;
+const broadcast = (name, payload) => { for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('nexus:event', name, payload); };
+const send = (win, name, payload) => { if (win && !win.isDestroyed()) win.webContents.send('nexus:event', name, payload); };
+
+function createMain(show) {
+  const { workArea } = screen.getPrimaryDisplay();
+  const w = Math.min(1440, workArea.width - 80), h = Math.min(900, workArea.height - 80);
+  mainWin = new BrowserWindow({
+    width: w, height: h, minWidth: 980, minHeight: 620, center: true, frame: false, show: false,
+    backgroundColor: '#07090d', icon: ICON, title: 'Nexus', fullscreen: show, webPreferences,
+  });
+  guard(mainWin);
+  mainWin.loadURL(page('main'));
+  if (show) mainWin.once('ready-to-show', () => { mainWin.show(); });
+  const state = () => send(mainWin, 'window', { full: mainWin.isFullScreen() });
+  mainWin.on('enter-full-screen', state);
+  mainWin.on('leave-full-screen', state);
+  let flushed = false;
+  mainWin.on('close', (e) => {
+    if (freeze.on && !freeze.sessionEnding) return e.preventDefault();
+    if (flushed || mainWin.webContents.isCrashed()) return;
+    // Let the editor save its last words before the window goes away.
+    e.preventDefault();
+    const done = () => { if (!flushed) { flushed = true; mainWin.close(); } };
+    onFlushed = done;
+    send(mainWin, 'flush');
+    setTimeout(done, 2500);
+  });
+  mainWin.on('closed', () => { quitting = true; app.quit(); });
+}
+
+function showMain(route) {
+  barWin?.hide();
+  if (!mainWin.isVisible() && !mainWin.__windowed) mainWin.setFullScreen(true);
+  mainWin.show();
+  mainWin.focus();
+  if (route) send(mainWin, 'route', route);
+  send(mainWin, 'shown');
+}
+
+// ───────────────────────── sidebar
+// A transparent strip at the screen edge. It is wider than the visible bar, and only
+// the part covered by the bar takes the mouse, so whatever is behind stays usable.
+
+const BAR = { slim: 76, wide: 256, margin: 12, win: 300 };
+let barPoll, barHover = false, barPinned = false, barHold = false;
+
+function createSidebar() {
+  barWin = new BrowserWindow({
+    width: BAR.win, height: 600, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false,
+    resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
+    roundedCorners: false, icon: ICON, title: 'Nexus sidebar', webPreferences,
+  });
+  guard(barWin);
+  barWin.loadURL(page('sidebar'));
+  barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) mainWin.close(); } });
+  barWin.on('show', () => { clearInterval(barPoll); barPoll = setInterval(pollBar, 60); });
+  barWin.on('hide', () => { clearInterval(barPoll); barHover = false; send(barWin, 'hover', false); });
+}
+
+function placeSidebar() {
+  if (!barWin || barWin.isDestroyed()) return;
+  const a = screen.getPrimaryDisplay().workArea;
+  const right = store.data.settings.sidebarSide === 'right';
+  barWin.setBounds({ x: right ? a.x + a.width - BAR.win : a.x, y: a.y, width: BAR.win, height: a.height });
+  if (store.data.settings.sidebarOnTop) barWin.setAlwaysOnTop(true, 'floating'); else barWin.setAlwaysOnTop(false);
+}
+
+function pollBar() {
+  const c = screen.getCursorScreenPoint(), b = barWin.getBounds();
+  const w = (barHover || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
+  const x = store.data.settings.sidebarSide === 'right' ? b.x + b.width - c.x : c.x - b.x;
+  const over = (x >= 0 && x <= w && c.y >= b.y && c.y <= b.y + b.height) || barHold;
+  if (over === barHover && pollBar.applied) return;
+  pollBar.applied = true;
+  barHover = over;
+  barWin.setIgnoreMouseEvents(!(over || false));
+  send(barWin, 'hover', over);
+}
+
+function showSidebar() {
+  if (freeze.on) return;
+  placeSidebar();
+  if (mainWin.isVisible()) mainWin.__windowed = !mainWin.isFullScreen();
+  pollBar.applied = false;
+  barWin.showInactive();
+  send(barWin, 'shown');
+  mainWin.hide();
+}
+
+// ───────────────────────── tray
+
+function createTray() {
+  try {
+    tray = new Tray(nativeImage.createFromPath(ICON).resize({ width: 16, height: 16 }));
+  } catch { return; }
+  tray.setToolTip('Nexus');
+  const unless = (fn) => () => { if (!freeze.on) fn(); };
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open dashboard', click: unless(() => showMain()) },
+    { label: 'Shrink to sidebar', click: unless(showSidebar) },
+    { label: 'Freeze screen', click: unless(requestFreeze) },
+    { type: 'separator' },
+    { label: 'Quit Nexus', click: unless(() => mainWin.close()) },
+  ]));
+  tray.on('click', unless(() => showMain()));
+}
+
+// ───────────────────────── freeze
+// Lives only in this object. Closing or restarting Nexus always starts unfrozen.
+
+const freeze = { on: false, wins: [], fails: 0, until: 0, sessionEnding: false };
+const FREEZE_KEYS = ['Escape', 'Alt+Tab', 'Alt+Shift+Tab', 'Alt+F4', 'Alt+Escape', 'Alt+Space', 'Control+Escape', 'Control+Shift+Escape',
+  'Super+D', 'Super+E', 'Super+M', 'Super+R', 'Super+S', 'Super+Tab', 'Super+X', 'Super+I', 'F11', 'PrintScreen'];
+
+const hashPin = (pin, salt) => crypto.scryptSync(pin, salt, 32).toString('hex');
+const pinOk = (pin) => {
+  const p = store.data.pin;
+  return !!p && crypto.timingSafeEqual(Buffer.from(hashPin(String(pin), p.salt), 'hex'), Buffer.from(p.hash, 'hex'));
+};
+
+function requestFreeze() {
+  if (!store.data.pin) return showMain({ page: 'settings', ask: 'pin' });
+  startFreeze().catch((e) => { console.error(e); endFreeze(); });
+}
+
+async function startFreeze() {
+  if (freeze.on) return;
+  freeze.on = true;
+  freeze.fails = 0; freeze.until = 0;
+  freeze.back = barWin.isVisible() ? 'bar' : 'main';
+  freeze.shots = {};
+  if (store.data.settings.freezeStyle === 'desktop') {
+    try {
+      for (const d of screen.getAllDisplays()) {
+        const size = { width: Math.round(d.size.width * d.scaleFactor), height: Math.round(d.size.height * d.scaleFactor) };
+        const src = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size });
+        const s = src.find((x) => String(x.display_id) === String(d.id)) || (screen.getAllDisplays().length === 1 && src[0]);
+        if (s) freeze.shots[d.id] = 'data:image/jpeg;base64,' + s.thumbnail.toJPEG(88).toString('base64');
+      }
+    } catch (e) { console.error('Could not capture the desktop', e); }
+  }
+  for (const k of FREEZE_KEYS) { try { globalShortcut.register(k, () => {}); } catch {} }
+  coverScreens();
+  freeze.timer = setInterval(holdFreeze, 350);
+}
+
+function coverScreens() {
+  const old = freeze.wins;
+  const primary = screen.getPrimaryDisplay().id;
+  freeze.wins = screen.getAllDisplays().map((d) => {
+    const main = d.id === primary;
+    const w = new BrowserWindow({
+      ...d.bounds, frame: false, show: false, movable: false, resizable: false, minimizable: false, maximizable: false,
+      skipTaskbar: true, focusable: main, backgroundColor: '#05070b', roundedCorners: false, title: 'Nexus is frozen', webPreferences,
+    });
+    guard(w);
+    w.__primary = main; w.__display = d.id;
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.on('close', (e) => { if (freeze.on && !w.__retired && !freeze.sessionEnding) e.preventDefault(); });
+    w.on('query-session-end', () => { freeze.sessionEnding = true; });
+    w.on('session-end', () => { freeze.sessionEnding = true; });
+    // Only digits and corrections get through to the page.
+    w.webContents.on('before-input-event', (e, k) => { if (!/^([0-9]|Backspace|Enter)$/.test(k.key) || k.control || k.alt || k.meta) e.preventDefault(); });
+    w.webContents.on('render-process-gone', () => { if (freeze.on) setTimeout(coverScreens, 300); });
+    w.loadURL(page('freeze') + (main ? '&primary=1' : ''));
+    w.once('ready-to-show', () => { if (!freeze.on) return; w.show(); if (main) { w.setKiosk(true); w.focus(); lockInput(w); } });
+    return w;
+  });
+  for (const w of old) { w.__retired = true; if (!w.isDestroyed()) w.destroy(); }
+}
+
+const lockInput = (w) => w.webContents.executeJavaScript('window.__lock && window.__lock()', true).catch(() => {});
+
+function holdFreeze() {
+  if (!freeze.on) return;
+  for (const w of freeze.wins) if (!w.isDestroyed() && w.isVisible() && !w.isFocused()) {
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.moveTop();
+    if (w.__primary) { app.focus({ steal: true }); w.focus(); }
+  }
+  const p = freeze.wins.find((w) => w.__primary);
+  if (p && !p.isDestroyed() && p.isVisible()) lockInput(p);
+}
+
+function endFreeze() {
+  freeze.on = false;
+  clearInterval(freeze.timer);
+  for (const k of FREEZE_KEYS) { try { globalShortcut.unregister(k); } catch {} }
+  for (const w of freeze.wins) if (!w.isDestroyed()) w.destroy();
+  freeze.wins = []; freeze.shots = {};
+  if (freeze.back === 'main' && mainWin.isVisible()) mainWin.focus();
+}
+
+app.whenReady().then(() => {
+  for (const ev of ['display-added', 'display-removed']) screen.on(ev, () => { if (freeze.on) setTimeout(() => freeze.on && coverScreens(), 400); });
+});
+
+// ───────────────────────── nexus:// files for the interface
+
+const MIME = { html: 'text/html', js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', jfif: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', bmp: 'image/bmp', ico: 'image/x-icon', woff2: 'font/woff2', mp4: 'video/mp4', m4v: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', mkv: 'video/x-matroska', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg', flac: 'audio/flac', m4a: 'audio/mp4', aac: 'audio/aac', opus: 'audio/ogg' };
+const inside = (root, p) => { const r = path.resolve(root, p); if (r !== root && !r.startsWith(root + path.sep)) throw new Error('outside'); return r; };
+
+async function serve(req) {
+  try {
+    const u = new URL(req.url);
+    const rel = decodeURIComponent(u.pathname.slice(1));
+    if (u.host === 'app') {
+      const f = inside(DIST, rel);
+      return new Response(await fsp.readFile(f), { headers: { 'content-type': MIME[extOf(f)] || 'application/octet-stream' } });
+    }
+    if (u.host === 'icon') return sendFile(inside(dataDir('icons'), rel), req);
+    // The library can hold anything, so only media is ever served from it, never pages or scripts.
+    const abs = lib.abs(rel);
+    if (!/^(image|video|audio)\//.test(MIME[extOf(abs)] || '')) return new Response('', { status: 415 });
+    if (u.host === 'thumb') return sendFile(await thumb(abs), req);
+    if (u.host === 'file') return sendFile(abs, req);
+  } catch {}
+  return new Response('', { status: 404 });
+}
+
+async function sendFile(file, req) {
+  const { size } = await fsp.stat(file);
+  const headers = { 'content-type': MIME[extOf(file)] || 'application/octet-stream', 'accept-ranges': 'bytes', 'cache-control': 'max-age=31536000' };
+  const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('range') || '');
+  let start = 0, end = size - 1, status = 200;
+  if (m && (m[1] || m[2]) && size) {
+    if (m[1]) { start = +m[1]; if (m[2]) end = Math.min(+m[2], end); } else start = Math.max(0, size - +m[2]);
+    if (start > end) return new Response('', { status: 416, headers: { 'content-range': `bytes */${size}` } });
+    headers['content-range'] = `bytes ${start}-${end}/${size}`; status = 206;
+  }
+  headers['content-length'] = String(Math.max(0, end - start + 1));
+  return new Response(size ? Readable.toWeb(fs.createReadStream(file, { start, end })) : '', { status, headers });
+}
+
+let thumbSlots = 4; const thumbQueue = [];
+async function thumb(abs) {
+  const ext = extOf(abs);
+  if (['svg', 'gif', 'ico'].includes(ext) || !MIME[ext].startsWith('image/')) return abs;
+  const st = await fsp.stat(abs);
+  if (st.size < 120e3) return abs;
+  const out = dataDir('thumbs', crypto.createHash('sha1').update(abs + st.mtimeMs + st.size).digest('hex') + (ext === 'png' ? '.png' : '.jpg'));
+  if (fs.existsSync(out)) return out;
+  if (!thumbSlots) await new Promise((r) => thumbQueue.push(r)); else thumbSlots--;
+  try {
+    const img = await nativeImage.createThumbnailFromPath(abs, { width: 480, height: 480 });
+    if (img.isEmpty()) return abs;
+    await fsp.writeFile(out, ext === 'png' ? img.toPNG() : img.toJPEG(84));
+    return out;
+  } catch { return abs; } finally { const n = thumbQueue.shift(); if (n) n(); else thumbSlots++; }
+}
+
+// ───────────────────────── library watching and search index
+
+let watchTimer, indexTimer;
+function libraryChanged() {
+  clearTimeout(watchTimer);
+  watchTimer = setTimeout(() => broadcast('library'), 250);
+  clearTimeout(indexTimer);
+  indexTimer = setTimeout(reindex, 2500);
+}
+function watchLibrary() {
+  try { fs.watch(lib.root, { recursive: true }, (_e, name) => { if (!/\.saving$/.test(name || '')) libraryChanged(); }).on('error', () => {}); } catch {}
+}
+function startMenus() {
+  if (process.platform !== 'win32') return TEST ? [path.join(TEST, 'programs')] : [];
+  return [path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft\\Windows\\Start Menu\\Programs'), path.join(app.getPath('appData'), 'Microsoft\\Windows\\Start Menu\\Programs')];
+}
+function reindex() {
+  index.build([
+    { root: lib.root, source: 'library' },
+    ...startMenus().map((root) => ({ root, source: 'programs' })),
+    ...store.data.settings.searchFolders.map((root) => ({ root, source: 'computer' })),
+  ]).then((done) => done && broadcast('indexed', index.entries.length)).catch(console.error);
+}
+
+// ───────────────────────── programs
+
+const isUrl = (t) => /^[a-z][a-z0-9+.-]+:\/\//i.test(t) && !/^file:/i.test(t);
+
+async function autoIcon(target) {
+  if (isUrl(target)) return null;
+  let src = target;
+  if (process.platform === 'win32' && /\.lnk$/i.test(target)) { try { src = shell.readShortcutLink(target).target || target; } catch {} }
+  let img;
+  if (!fs.existsSync(src)) src = target;
+  if (/\.(exe)$/i.test(src)) { try { img = await nativeImage.createThumbnailFromPath(src, { width: 256, height: 256 }); } catch {} }
+  if (!img || img.isEmpty()) { try { img = await app.getFileIcon(src, { size: 'large' }); } catch {} }
+  if (!img || img.isEmpty()) return null;
+  const name = `auto-${id()}.png`;
+  await fsp.writeFile(dataDir('icons', name), img.toPNG());
+  return name;
+}
+
+async function takeIcon(src) {
+  if (!src || kindOf(src) !== 'image') throw new Error('Choose an image file for the icon.');
+  const name = `own-${id()}.${extOf(src)}`;
+  await fsp.copyFile(src, dataDir('icons', name));
+  return name;
+}
+
+/** Split a typed argument string the way a Windows shortcut would. */
+const splitArgs = (s) => (s.match(/"[^"]*"|\S+/g) || []).map((a) => a.replace(/"/g, ''));
+
+async function open(target, args = '') {
+  if (isUrl(target)) return shell.openExternal(target);
+  if (!fs.existsSync(target)) throw new Error('That file is no longer where it was: ' + target);
+  if (args.trim() && /\.exe$/i.test(target)) {
+    return new Promise((ok, no) => {
+      const p = spawn(target, splitArgs(args), { cwd: path.dirname(target), detached: true, stdio: 'ignore' });
+      p.once('spawn', () => { p.unref(); ok(); });
+      p.once('error', (e) => no(new Error(e.code === 'EACCES' ? 'Windows wants administrator approval for this program. Remove its launch options, or add a shortcut to it instead.' : 'Could not start it: ' + e.message)));
+    });
+  }
+  const err = await shell.openPath(target);
+  if (err) throw new Error(err);
+}
+
+function remember(item) {
+  store.update((d) => { d.recents = [{ ...item, at: Date.now() }, ...d.recents.filter((r) => (r.rel ?? r.path) !== (item.rel ?? item.path))].slice(0, 30); });
+}
+/** Keep pins and recents pointing at things that were renamed or moved. */
+function repoint(from, to) {
+  if (from === to) return;
+  const fix = (r) => (r === from ? to : r?.startsWith(from + '/') ? to + r.slice(from.length) : r);
+  store.update((d) => {
+    d.pins = d.pins.map(fix);
+    d.recents = d.recents.map((r) => (r.rel ? { ...r, rel: fix(r.rel), name: path.posix.basename(fix(r.rel)) } : r));
+  });
+}
+
+async function pick(opts) {
+  const win = BrowserWindow.getFocusedWindow() || mainWin;
+  const r = await dialog.showOpenDialog(win, opts);
+  return r.canceled ? [] : r.filePaths;
+}
+
+// CPU load between two readings.
+let lastCpu = os.cpus();
+function cpuLoad() {
+  const now = os.cpus();
+  let idle = 0, total = 0;
+  now.forEach((c, i) => { const b = lastCpu[i]?.times || c.times; for (const k in c.times) { const d = c.times[k] - b[k]; total += d; if (k === 'idle') idle += d; } });
+  lastCpu = now;
+  return total ? 1 - idle / total : 0;
+}
+
+// ───────────────────────── what the interface can ask for
+
+const api = {
+  state: () => store.view(),
+  info: () => ({ library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full: mainWin.isFullScreen(), windows: process.platform === 'win32' }),
+  system: async () => {
+    const d = await fsp.statfs(lib.root);
+    return { cpu: cpuLoad(), mem: 1 - os.freemem() / os.totalmem(), memTotal: os.totalmem(), disk: 1 - d.bavail / d.blocks, diskFree: d.bavail * d.bsize, up: os.uptime() };
+  },
+
+  // windows
+  sidebar: () => showSidebar(),
+  dashboard: (route) => showMain(route),
+  minimize: () => mainWin.minimize(),
+  toggleFull: () => mainWin.setFullScreen(!mainWin.isFullScreen()),
+  quit: () => mainWin.close(),
+  flushed: () => { onFlushed?.(); },
+  pinBar: (v) => { barPinned = !!v; },
+  holdBar: (v) => { barHold = !!v; },
+
+  // settings
+  settings: (patch) => {
+    const allowed = ['name', 'accent', 'clock24', 'sidebarSide', 'sidebarOnTop', 'startIn', 'launchAtLogin', 'keepZips', 'freezeStyle', 'paper'];
+    store.update((d) => { for (const k of allowed) if (k in patch) d.settings[k] = patch[k]; });
+    if ('launchAtLogin' in patch && app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!patch.launchAtLogin });
+    if ('sidebarSide' in patch || 'sidebarOnTop' in patch) placeSidebar();
+  },
+  addSearchFolder: async () => {
+    const [dir] = await pick({ properties: ['openDirectory'], title: 'Choose a folder to include in search' });
+    if (dir) { store.update((d) => { d.settings.searchFolders = [...new Set([...d.settings.searchFolders, dir])]; }); reindex(); }
+  },
+  removeSearchFolder: (dir) => { store.update((d) => { d.settings.searchFolders = d.settings.searchFolders.filter((x) => x !== dir); }); reindex(); },
+
+  // updates
+  updateState: () => updater.state,
+  checkUpdates: () => updater.check(),
+  updatePage: () => shell.openExternal(PAGE),
+  installUpdate: async () => {
+    const file = await updater.download();
+    if (TEST) return file;
+    const err = await shell.openPath(file);
+    if (err) throw new Error(err);
+    setTimeout(() => mainWin.close(), 400); // the installer cannot replace Nexus while it is open
+  },
+
+  // freeze
+  setPin: (pin, current) => {
+    if (!/^\d{4,12}$/.test(pin)) throw new Error('Use 4 to 12 digits.');
+    if (store.data.pin && !pinOk(current)) throw new Error('The current passcode is not right.');
+    const salt = crypto.randomBytes(16).toString('hex');
+    store.update((d) => { d.pin = { salt, hash: hashPin(pin, salt) }; });
+    store.flush();
+  },
+  freeze: () => requestFreeze(),
+  freezeInfo: (_ev) => {
+    const w = BrowserWindow.fromWebContents(_ev.sender);
+    return { shot: freeze.shots?.[w?.__display] || null, until: freeze.until };
+  },
+  unfreeze: (pin) => {
+    if (!freeze.on) return { ok: true };
+    if (Date.now() < freeze.until) return { ok: false, until: freeze.until };
+    if (pinOk(pin)) { setTimeout(endFreeze, 450); return { ok: true }; }
+    if (++freeze.fails % 5 === 0) freeze.until = Date.now() + 30000;
+    return { ok: false, until: freeze.until };
+  },
+
+  // programs
+  pickTarget: async (folder) => (await pick(folder ? { properties: ['openDirectory'] } : { properties: ['openFile', 'dontAddToRecent'], filters: [{ name: 'Programs and shortcuts', extensions: ['exe', 'lnk', 'url', 'bat', 'cmd', 'appref-ms'] }, { name: 'All files', extensions: ['*'] }] }))[0] || null,
+  pickIcon: async () => { const [f] = await pick({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'ico', 'bmp', 'avif'] }] }); return f ? takeIcon(f) : null; },
+  iconFromPath: (p) => takeIcon(p),
+  autoIcon: (t) => autoIcon(t),
+  programs: () => index.entries.filter((e) => e.source === 'programs').map(({ name, path }) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name)).filter((e, i, a) => !i || a[i - 1].name !== e.name),
+  saveApp: async (a) => {
+    const name = String(a.name || '').trim(), target = String(a.target || '').trim().replace(/^"(.*)"$/, '$1');
+    if (!name) throw new Error('Give it a name.');
+    if (!target) throw new Error('Choose what it should open.');
+    if (!isUrl(target) && !fs.existsSync(target)) throw new Error('Nothing was found at that location.');
+    const prev = store.data.apps.find((x) => x.id === a.id);
+    const auto = prev && prev.target === target && prev.auto ? prev.auto : a.auto || await autoIcon(target);
+    const item = { id: prev?.id || id(), name, target, args: String(a.args || ''), icon: a.icon || null, auto, launches: prev?.launches || 0, last: prev?.last || 0 };
+    store.update((d) => { const i = d.apps.findIndex((x) => x.id === item.id); if (i >= 0) d.apps[i] = item; else d.apps.push(item); });
+    return item;
+  },
+  removeApp: (appId) => store.update((d) => { d.apps = d.apps.filter((x) => x.id !== appId); }),
+  orderApps: (ids) => store.update((d) => { d.apps.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); }),
+  launch: async (appId) => {
+    const a = store.data.apps.find((x) => x.id === appId);
+    if (!a) throw new Error('That icon no longer exists.');
+    await open(a.target, a.args);
+    store.update(() => { a.launches++; a.last = Date.now(); });
+  },
+
+  // files
+  list: (rel) => lib.list(rel),
+  mkdir: (rel, name) => lib.mkdir(rel, name),
+  rename: async (rel, name) => { const to = await lib.rename(rel, name); repoint(rel, to); return to; },
+  move: async (rels, dest) => { for (const r of rels) repoint(r, await lib.move(r, dest)); },
+  trash: async (rels) => {
+    for (const r of rels) { const p = lib.abs(r); if (p === lib.root) throw new Error('The library itself cannot be deleted.'); await shell.trashItem(p); }
+    const gone = (x) => x && rels.some((r) => x === r || x.startsWith(r + '/'));
+    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.recents = d.recents.filter((x) => !gone(x.rel)); });
+  },
+  reveal: (p) => shell.showItemInFolder(path.isAbsolute(p) ? p : lib.abs(p)),
+  openLibrary: (rel) => shell.openPath(lib.abs(rel || '')).then(() => {}),
+  openFile: async (rel) => { await open(lib.abs(rel)); remember({ rel, name: path.posix.basename(rel), kind: kindOf(rel) }); },
+  openExternalPath: async (p) => { await open(p); remember({ path: p, name: path.basename(p), kind: fs.statSync(p).isDirectory() ? 'folder' : kindOf(p) }); },
+  remember: (rel, kind) => remember({ rel, name: path.posix.basename(rel), kind }),
+  relOf: (abs) => (lib.contains(abs) ? lib.rel(abs) : null),
+  togglePin: (rel) => store.update((d) => { d.pins = d.pins.includes(rel) ? d.pins.filter((x) => x !== rel) : [rel, ...d.pins]; }),
+  pinned: async () => (await Promise.all(store.data.pins.map((r) => lib.entry(lib.abs(r)).catch(() => null)))).filter(Boolean),
+  pickFiles: (kind) => pick({ properties: ['openFile', 'multiSelections'], filters: kind === 'photos' ? [{ name: 'Images and .zip', extensions: ['zip', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'jfif'] }] : [] }),
+  pickFolder: () => pick({ properties: ['openDirectory', 'multiSelections'] }),
+  import: (paths, dest) => lib.importPaths(paths, dest),
+
+  // gallery
+  albums: () => lib.albums(),
+  album: (rel) => lib.album(rel),
+  latestPhotos: async (n) => (await lib.walk()).filter((f) => f.kind === 'image').sort((a, b) => b.mtime - a.mtime).slice(0, n),
+  importPhotos: async (paths, dest) => {
+    const zips = paths.filter((p) => /\.zip$/i.test(p)), rest = paths.filter((p) => !/\.zip$/i.test(p));
+    let last = null;
+    for (const z of zips) {
+      const r = await lib.unzip(z, 'Gallery', (n, of) => { if (n % 10 === 0 || n === of) broadcast('unzip', { name: path.basename(z), n, of }); });
+      last = r.rel;
+      if (store.data.settings.keepZips && !lib.contains(z)) await lib.importPaths([z], 'Files/Zip archives');
+    }
+    if (rest.length) { await lib.importPaths(rest, dest || 'Gallery/Loose photos'); last ??= dest || 'Gallery/Loose photos'; }
+    return last;
+  },
+  unzipHere: async (rel, dest) => (await lib.unzip(lib.abs(rel), dest, (n, of) => broadcast('unzip', { name: path.posix.basename(rel), n, of }))).rel,
+
+  // documents
+  docs: () => lib.docs(),
+  newDoc: (name, body) => lib.createDoc(name, body),
+  readDoc: async (rel) => { const d = await lib.readDoc(rel); if (d.type !== 'external') remember({ rel, name: path.posix.basename(rel), kind: 'doc' }); return d; },
+  writeDoc: (rel, type, body, crlf) => lib.writeDoc(rel, type, body, crlf),
+  exportDoc: async (name, format, body) => {
+    const label = { pdf: 'PDF', docx: 'Word document', md: 'Markdown', html: 'Web page', txt: 'Plain text' }[format];
+    if (!label) throw new Error('Unknown format.');
+    const file = TEST ? path.join(TEST, `export.${format}`) : (await dialog.showSaveDialog(mainWin, { defaultPath: path.join(app.getPath('documents'), `${safeName(name)}.${format}`), filters: [{ name: label, extensions: [format] }] })).filePath;
+    if (!file) return null;
+    let out = body;
+    if (format === 'html') out = docHtml(name, body);
+    if (format === 'docx') {
+      const { HTMLtoDOCX } = await import('@turbodocx/html-to-docx').then((m) => ({ HTMLtoDOCX: m.default?.default || m.default || m }));
+      const marked = body.replace(/<li[^>]*data-checked="(true|false)"[^>]*>\s*<label>[\s\S]*?<\/label>\s*<div>\s*<p>/g, (_, c) => `<li><p>${c === 'true' ? '☑' : '☐'} `).replace(/<\/p>\s*<\/div>\s*<\/li>/g, '</p></li>');
+      out = Buffer.from(await HTMLtoDOCX(marked, null, { title: name, font: 'Calibri', table: { row: { cantSplit: true } } }));
+    }
+    if (format === 'pdf') {
+      const tmp = path.join(app.getPath('temp'), `nexus-${id()}.html`);
+      await fsp.writeFile(tmp, docHtml(name, body));
+      const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true } });
+      try { await w.loadFile(tmp); out = await w.webContents.printToPDF({ pageSize: 'Letter', printBackground: true, margins: { top: 0.8, bottom: 0.8, left: 0.8, right: 0.8 } }); }
+      finally { w.destroy(); await fsp.unlink(tmp).catch(() => {}); }
+    }
+    await fsp.writeFile(file, out);
+    return file;
+  },
+
+  // search and tasks
+  search: (q) => {
+    const apps = store.data.apps.map((a) => ({ id: a.id, name: a.name, path: a.target, kind: 'app', source: 'shortcut', icon: a.icon || a.auto }));
+    const tasks = store.data.tasks.map((t) => ({ id: t.id, name: t.text, path: '', kind: 'task', source: 'task' }));
+    return { hits: index.query(String(q), [...apps, ...tasks]), building: index.building };
+  },
+  openHit: async (p) => { await open(p); },
+  webSearch: (q) => shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(q)),
+  tasks: (tasks) => store.update((d) => { d.tasks = tasks.slice(0, 500).map((t) => ({ id: t.id || id(), text: String(t.text).slice(0, 500), done: !!t.done })); }),
+};
+
+const WANTS_EVENT = new Set(['freezeInfo']);
+const FROZEN_OK = new Set(['state', 'flushed', 'freezeInfo', 'unfreeze', 'info', 'writeDoc', 'system']);
+ipcMain.handle('nexus', async (ev, name, args) => {
+  try {
+    if (!ev.senderFrame?.url.startsWith('nexus://app/') || !Object.hasOwn(api, name)) throw new Error('Not allowed.');
+    if (freeze.on && !FROZEN_OK.has(name)) throw new Error('The screen is frozen.');
+    return { value: await (WANTS_EVENT.has(name) ? api[name](ev, ...args) : api[name](...args)) };
+  } catch (e) {
+    const nice = { ENOENT: 'That file or folder no longer exists.', EBUSY: 'Another program is using that file.', EPERM: 'Windows did not allow that. The file may be open in another program.', ENOSPC: 'The disk is full.' };
+    return { error: nice[e.code] || e.message };
+  }
+});

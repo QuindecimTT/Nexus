@@ -1,0 +1,83 @@
+{
+  "name": "nexus-dashboard",
+  "productName": "Nexus",
+  "version": "1.1.0",
+  "description": "A personal dashboard for programs, files, photos and documents.",
+  "author": "QuindecimTT",
+  "private": true,
+  "main": "electron/main.js",
+  "scripts": {
+    "build": "vite build",
+    "start": "vite build && electron .",
+    "test": "node --test tests/unit.test.js",
+    "test:app": "vite build && node tests/app.e2e.js",
+    "dist": "vite build && electron-builder --win --x64 && node build/installer.js"
+  },
+  "dependencies": {
+    "@turbodocx/html-to-docx": "^1.25.0",
+    "yauzl": "^3.4.0"
+  },
+  "devDependencies": {
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/lora": "^6.0.1",
+    "@fontsource-variable/sora": "^6.0.1",
+    "@tiptap/core": "^3.35.3",
+    "@tiptap/extension-highlight": "^3.35.3",
+    "@tiptap/extension-image": "^3.35.3",
+    "@tiptap/extension-list": "^3.35.3",
+    "@tiptap/extension-subscript": "^3.35.3",
+    "@tiptap/extension-superscript": "^3.35.3",
+    "@tiptap/extension-table": "^3.35.3",
+    "@tiptap/extension-text-align": "^3.35.3",
+    "@tiptap/extension-text-style": "^3.35.3",
+    "@tiptap/extension-typography": "^3.35.3",
+    "@tiptap/extensions": "^3.35.3",
+    "@tiptap/markdown": "^3.35.3",
+    "@tiptap/pm": "^3.35.3",
+    "@tiptap/react": "^3.35.3",
+    "@tiptap/starter-kit": "^3.35.3",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "lucide-react": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "resedit": "^3.1.1",
+    "vite": "^8.4.6"
+  },
+  "build": {
+    "appId": "com.nexus.dashboard",
+    "productName": "Nexus",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "dist/**",
+      "package.json"
+    ],
+    "asar": true,
+    "electronLanguages": [
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "publish": null
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/QuindecimTT/Nexus.git"
+  }
+}

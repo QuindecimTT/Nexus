@@ -1,0 +1,58 @@
+import { useEffect, useRef, useState } from 'react';
+import { applyAccent, call, longDate, timeParts, useClock } from './lib.jsx';
+
+// Asked for by the main process with a user gesture: fullscreen first, then the
+// keyboard (Windows key, Alt+Tab, Esc), then the mouse pointer.
+window.__lock = async () => {
+  if (window.__done) return;
+  if (!document.fullscreenElement) await document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+  if (!window.__keys) { try { await navigator.keyboard.lock(); window.__keys = true; } catch {} }
+  if (!document.pointerLockElement) await document.body.requestPointerLock()?.catch?.(() => {});
+};
+document.addEventListener('fullscreenchange', () => { window.__keys = false; });
+
+export default function Freeze({ primary }) {
+  const now = useClock();
+  const [state, setState] = useState(null);
+  const [info, setInfo] = useState(null);
+  const [pin, setPin] = useState('');
+  const [mood, setMood] = useState('');
+  const [until, setUntil] = useState(0);
+  const typed = useRef('');
+  const wait = Math.max(0, Math.ceil((until - now.getTime()) / 1000));
+  useEffect(() => { call('state').then((s) => { applyAccent(s.settings.accent); setState(s); }); call('freezeInfo').then((i) => { setInfo(i); setUntil(i.until); }); }, []);
+  useEffect(() => {
+    if (!primary) return;
+    let idle;
+    const show = (v) => { typed.current = v; setPin(v); };
+    const key = async (e) => {
+      e.preventDefault();
+      if (mood === 'open' || Date.now() < until) return;
+      clearTimeout(idle); idle = setTimeout(() => show(''), 8000);
+      if (/^\d$/.test(e.key) && typed.current.length < 12) { setMood(''); show(typed.current + e.key); }
+      if (e.key === 'Backspace') show(typed.current.slice(0, -1));
+      if (e.key === 'Enter' && typed.current) {
+        const r = await call('unfreeze', typed.current);
+        show('');
+        if (r.ok) { window.__done = true; document.exitPointerLock(); }
+        setMood(r.ok ? 'open' : 'wrong'); if (r.until) setUntil(r.until);
+      }
+    };
+    addEventListener('keydown', key);
+    return () => { removeEventListener('keydown', key); clearTimeout(idle); };
+  }, [mood, until]);
+  if (!state || !info) return <div className="frost" />;
+  const { h, m, ap } = timeParts(now, state.settings.clock24);
+  return (
+    <div className={`frost ${mood}${info.shot ? ' shot' : ''}`} onContextMenu={(e) => e.preventDefault()}>
+      {info.shot ? <img className="still" src={info.shot} alt="" /> : <div className="aurora"><i /><i /><i /></div>}
+      {primary && <div className="frost-core">
+        {!info.shot && <><time className="clock">{h}<i>:</i>{m}{ap && <small>{ap}</small>}</time><p className="date">{longDate(now)}</p></>}
+        <div className={'pin' + (info.shot && !pin && !mood && !wait ? ' quiet' : '')}>
+          <div className="dots" aria-label={`${pin.length} digits typed`}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} className={i < pin.length ? 'on' : ''} />)}</div>
+          <p role="status">{mood === 'open' ? 'Unfrozen' : wait ? `Too many tries. Wait ${wait} seconds.` : mood === 'wrong' ? 'That passcode is not right. Try again.' : 'Type your passcode, then press Enter'}</p>
+        </div>
+      </div>}
+    </div>
+  );
+}

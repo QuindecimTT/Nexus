@@ -1,0 +1,77 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
+import { Ask, Btn, Empty, MenuAt, useDrop } from './ui.jsx';
+
+export function Viewer({ items, start, numbered, onClose }) {
+  const [i, setI] = useState(start);
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState([0, 0]);
+  const [play, setPlay] = useState(false);
+  const it = items[i];
+  const strip = useRef(), box = useRef();
+  const step = useCallback((d) => { setI((x) => (x + d + items.length) % items.length); setZoom(1); setPan([0, 0]); }, [items.length]);
+  useEffect(() => { box.current.focus(); }, []);
+  useEffect(() => { strip.current?.children[i]?.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' }); if (items.length > 1) for (const d of [1, -1]) { const n = items[(i + d + items.length) % items.length]; if (n.kind === 'image') new Image().src = full(n); } }, [i]);
+  useEffect(() => { if (!play) return; const t = setInterval(() => step(1), 4000); return () => clearInterval(t); }, [play, step]);
+  const z = (d) => setZoom((v) => { const n = Math.min(8, Math.max(1, v * d)); if (n === 1) setPan([0, 0]); return n; });
+  const key = (e) => { e.stopPropagation(); if (e.key === 'Escape') onClose(); if (items.length > 1 && e.key === 'ArrowRight') step(1); if (items.length > 1 && e.key === 'ArrowLeft') step(-1); if (e.key === '+' || e.key === '=') z(1.4); if (e.key === '-') z(1 / 1.4); };
+  if (!it) return null;
+  return (
+    <div className="viewer" ref={box} tabIndex={-1} onKeyDown={key} role="dialog" aria-label={it.name}>
+      <header>{numbered && <span className="num big">{it.n}</span>}<b>{it.name}</b><small>{items.length > 1 ? `${i + 1} of ${items.length}` : bytes(it.size)}</small><span className="grow" />
+        {it.kind === 'image' && <><Btn icon={ZoomOut} kind="ghost" aria-label="Zoom out" onClick={() => z(1 / 1.4)} /><Btn icon={ZoomIn} kind="ghost" aria-label="Zoom in" onClick={() => z(1.4)} /></>}
+        {items.length > 1 && <Btn icon={play ? Pause : Play} kind="ghost" onClick={() => setPlay(!play)}>{play ? 'Pause' : 'Slideshow'}</Btn>}
+        <Btn icon={ExternalLink} kind="ghost" aria-label="Show in Explorer" title="Show in Explorer" onClick={() => call('reveal', it.rel)} /><Btn icon={X} kind="ghost" aria-label="Close" onClick={onClose} /></header>
+      <div className="stage" onClick={(e) => e.target === e.currentTarget && onClose()} onWheel={(e) => it.kind === 'image' && z(e.deltaY < 0 ? 1.15 : 1 / 1.15)}>
+        {it.kind === 'image' ? <img key={it.rel} src={full(it)} alt={it.name} draggable={false} style={{ transform: `translate(${pan[0]}px,${pan[1]}px) scale(${zoom})`, cursor: zoom > 1 ? 'grab' : 'default' }}
+          onPointerDown={(e) => { if (zoom > 1) e.currentTarget.setPointerCapture(e.pointerId); }} onPointerMove={(e) => { if (zoom > 1 && e.buttons) setPan(([x, y]) => [x + e.movementX, y + e.movementY]); }} onDoubleClick={() => (zoom > 1 ? z(0) : z(2.5))} />
+          : it.kind === 'video' ? <video key={it.rel} src={full(it)} controls autoPlay /> : <audio key={it.rel} src={full(it)} controls autoPlay />}
+        {items.length > 1 && <><button className="nav l" aria-label="Previous" onClick={() => step(-1)}><ChevronLeft size={28} /></button><button className="nav r" aria-label="Next" onClick={() => step(1)}><ChevronRight size={28} /></button></>}
+      </div>
+      {items.length > 1 && <div className="strip" ref={strip}>{items.map((x, k) => <button key={x.rel} aria-label={x.name} aria-current={k === i} onClick={() => { setI(k); setZoom(1); setPan([0, 0]); }}><img src={thumb(x)} alt="" loading="lazy" /></button>)}</div>}
+    </div>
+  );
+}
+
+export default function Gallery({ route }) {
+  const { go, run, toast, confirm } = useNexus();
+  const inAlbum = route.album !== undefined;
+  const [albums] = useLoad(() => call('albums'), []);
+  const [album, reload] = useLoad(() => (inAlbum ? call('album', route.album) : Promise.resolve(null)), [route.album]);
+  const [open, setOpen] = useState(null);
+  const [menu, setMenu] = useState(null);
+  const [ask, setAsk] = useState(null);
+  const [prog, setProg] = useState(null);
+  useEffect(() => nx.on('unzip', (p) => setProg(p.n === p.of ? null : p)), []);
+  useEffect(() => { if (route.photo && album?.images) { const i = album.images.findIndex((x) => x.rel === route.photo); if (i >= 0) setOpen(i); } }, [route.photo, album?.rel]);
+  const add = (paths) => run(async () => {
+    toast(paths.some((p) => /\.zip$/i.test(p)) ? 'Unpacking…' : 'Adding photos…');
+    try { const rel = await call('importPhotos', paths, inAlbum ? route.album : null); toast('Added to your gallery.'); if (rel != null && !inAlbum) go({ page: 'gallery', album: rel }); else reload(); } finally { setProg(null); }
+  });
+  const [over, drop] = useDrop(add);
+  const pick = () => run(async () => { const p = await call('pickFiles', 'photos'); if (p.length) add(p); });
+  const del = (x, isAlbum) => confirm({ title: `Delete “${x.name}”?`, text: isAlbum ? `The whole folder goes to the Recycle Bin, with its ${x.count} images and anything else in it.` : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', [x.rel]); toast('Moved to the Recycle Bin.'); reload(); }) });
+  const addBtn = <Btn icon={ImagePlus} kind="primary" onClick={pick}>Add photos or .zip</Btn>;
+  const progress = prog && <div className="progress" role="status">Unpacking {prog.name}<i><b style={{ width: `${prog.n / prog.of * 100}%` }} /></i>{prog.n} of {prog.of}</div>;
+
+  let body;
+  if (inAlbum) {
+    const imgs = album?.images || [];
+    body = <>
+      <header className="page-head"><div><button className="link back" onClick={() => go({ page: 'gallery' })}><ArrowLeft size={15} />All albums</button><h1>{album?.name || ''}</h1><p>{imgs.length} {imgs.length === 1 ? 'image' : 'images'}{album?.numbered ? ', numbered in file name order' : ''}</p></div>
+        <div className="row">{imgs.length > 0 && <Btn icon={Play} onClick={() => setOpen(0)}>View from the start</Btn>}<Btn icon={FolderOpen} onClick={() => go({ page: 'files', rel: route.album })}>Open in Files</Btn>{addBtn}</div></header>
+      {album?.error || (album && !imgs.length) ? <Empty icon={Images} title="No images here" actions={addBtn}>{album.error || 'This folder has no images directly inside it.'}</Empty>
+        : <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} onClick={() => setOpen(i)} title={im.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); }) })], null, ['Delete', Trash2, () => del(im), true]] }); }}><img src={thumb(im)} alt={im.name} loading="lazy" />{album.numbered && <span className="num">{im.n}</span>}<em>{im.name}</em></button>)}</div>}
+      {open !== null && imgs[open] && <Viewer items={imgs} start={open} numbered={album.numbered} onClose={() => { setOpen(null); if (route.photo) go({ page: 'gallery', album: route.album }); }} />}
+    </>;
+  } else {
+    body = <>
+      <header className="page-head"><div><h1>Gallery</h1><p>Every folder in your library that has images in it shows up here.</p></div><div className="row">{addBtn}</div></header>
+      {albums?.length ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
+        <span className={'stack c' + a.covers.length}>{a.covers.map((c) => <img key={c.rel} src={thumb(c)} alt="" loading="lazy" />)}</span><b>{a.name}</b><small>{a.count} {a.count === 1 ? 'image' : 'images'}{a.parent ? ` in ${a.parent}` : ''}</small></button>)}</div>
+        : albums && <Empty icon={Images} title="Your gallery is empty" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
+    </>;
+  }
+  return <div className={'page gallery' + (over ? ' dropping' : '')} {...drop}>{body}{progress}{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}</div>;
+}
