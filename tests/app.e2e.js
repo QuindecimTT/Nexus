@@ -1,13 +1,17 @@
 // Drives the real app: xvfb-run -s "-screen 0 1920x1080x24" node tests/app.e2e.js [screenshot folder]
 const { _electron } = require('playwright-core');
 const assert = require('node:assert/strict');
+const input = require('./input');
 const { execFileSync, spawn } = require('child_process');
 const fs = require('fs'), os = require('os'), path = require('path');
 const http = require('http'), crypto = require('crypto');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-e2e-'));
-const shots = process.argv[2] || path.join(dir, 'shots'); fs.mkdirSync(shots, { recursive: true });
+const shots = process.argv[2] ? path.resolve(process.argv[2]) : path.join(dir, 'shots'); fs.mkdirSync(shots, { recursive: true });
+const WIN = process.platform === 'win32';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const src = (f) => path.join(dir, 'src', f), lib = (f) => path.join(dir, 'library', f);
+// On Windows, Terminal.exe is a copy of node.exe, so launching it proves a real .exe starts with its options.
+const TERMINAL_ARGS = WIN ? `"${path.join(__dirname, 'echo.js')}" "${path.join(dir, 'launched')}" -w "two words"` : '-w "two words"';
 let app, errors = [];
 // A pretend GitHub: `release` is what the newest release looks like, or null for none.
 let release = null; const setup = crypto.randomBytes(300000);
@@ -22,7 +26,7 @@ async function launch() {
 const win = (view) => until(() => app.windows().find((w) => w.url().includes('view=' + view)), 15000);
 
 (async () => {
-  execFileSync('python3', ['tests/fixtures.py', dir]);
+  execFileSync(WIN ? 'python' : 'python3', ['tests/fixtures.py', dir]);
   await until(() => gh.address());
   if (process.env.WM) spawn(process.env.WM, { stdio: 'ignore' });
   let p = await launch();
@@ -42,13 +46,13 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await p.locator('.sat', { hasText: 'My Sketchpad' }).waitFor();
     for (const n of ['Studio', 'Voxel', 'Orbit', 'Ember']) await call('saveApp', { name: n, target: src(n + '.exe'), icon: await call('iconFromPath', src(`icons/${n}.png`)) });
     const [a] = (await call('state')).apps; await call('saveApp', { ...a, icon: await call('iconFromPath', src('icons/Sketchpad.png')) });
-    for (const n of ['Writer', 'Mixer', 'Terminal']) await call('saveApp', { name: n, target: src(n + '.exe'), args: n === 'Terminal' ? '-w "two words"' : '' });
+    for (const n of ['Writer', 'Mixer', 'Terminal']) await call('saveApp', { name: n, target: src(n + '.exe'), args: n === 'Terminal' ? TERMINAL_ARGS : '' });
     await call('saveApp', { name: 'Reddit', target: 'https://www.reddit.com' });
     await assert.rejects(call('saveApp', { name: 'x', target: '/nope.exe' }), /Nothing was found/);
   });
   await step('launch options reach the program', async () => {
     const t = (await call('state')).apps.find((a) => a.name === 'Terminal'); await call('launch', t.id);
-    await until(() => fs.existsSync(path.join(dir, 'launched'))); assert.match(fs.readFileSync(path.join(dir, 'launched'), 'utf8'), /Terminal\.exe -w two words/);
+    await until(() => fs.existsSync(path.join(dir, 'launched'))); assert.match(fs.readFileSync(path.join(dir, 'launched'), 'utf8'), /Terminal\.exe.* -w two words/);
   });
   await step('zip becomes a numbered album in name order', async () => {
     await call('import', [src('broadsword concept.png'), src('Harbor.jpg')], 'Gallery/Concepts');
@@ -127,22 +131,23 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await nav('Shrink to sidebar'); const s = await win('sidebar'); const vis = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL().split('view=')[1], w.isVisible()]));
     await until(async () => JSON.stringify(await vis()).includes('["sidebar",true]') && JSON.stringify(await vis()).includes('["main",false]')); await sleep(900);
     await s.screenshot({ path: path.join(shots, '11-sidebar.png'), omitBackground: true });
-    execFileSync('xdotool', ['mousemove', '40', '400']); await s.locator('.dock.wide').waitFor(); await sleep(600); await s.screenshot({ path: path.join(shots, '12-sidebar-wide.png'), omitBackground: true });
-    execFileSync('xdotool', ['mousemove', '900', '400']); await s.locator('.dock:not(.wide)').waitFor(); execFileSync('xdotool', ['mousemove', '40', '400']); await s.locator('.dock.wide').waitFor();
+    input.move(40, 400); await s.locator('.dock.wide').waitFor(); await sleep(600); await s.screenshot({ path: path.join(shots, '12-sidebar-wide.png'), omitBackground: true });
+    input.move(900, 400); await s.locator('.dock:not(.wide)').waitFor(); input.move(40, 400); await s.locator('.dock.wide').waitFor();
     await s.getByRole('button', { name: 'Gallery' }).click(); await p.locator('h1', { hasText: 'Gallery' }).waitFor(); await until(async () => JSON.stringify(await vis()).includes('["sidebar",false]'));
   });
   await step('freeze locks mouse and keys, needs the passcode', async () => {
     await assert.rejects(call('setPin', '12'), /4 to 12/); await call('setPin', '4821'); await assert.rejects(call('setPin', '0000', '1111'), /not right/);
-    execFileSync('xdotool', ['mousemove', '600', '500']); await call('freeze'); const f = await win('freeze'); await f.locator('.frost-core').waitFor(); await sleep(1500);
+    input.move(600, 500); await call('freeze'); const f = await win('freeze'); await f.locator('.frost-core').waitFor(); await sleep(1500);
     const locked = await f.evaluate(() => ({ pointer: !!document.pointerLockElement, full: !!document.fullscreenElement, keys: !!window.__keys })); console.log('     lock state', JSON.stringify(locked)); assert.ok(locked.pointer, 'pointer lock');
-    const pos = () => execFileSync('xdotool', ['getmouselocation']).toString().split(' screen')[0]; const a = pos(); execFileSync('xdotool', ['mousemove_relative', '--', '220', '-130']); await sleep(250); execFileSync('xdotool', ['mousemove_relative', '--', '90', '40']); await sleep(300); console.log('     mouse', a, '->', pos());
+    const pos = () => app.evaluate(({ screen }) => JSON.stringify(screen.getCursorScreenPoint())); const a = await pos(); input.nudge(220, -130); await sleep(250); input.nudge(90, 40); await sleep(300); console.log('     mouse', a, '->', await pos());
     await shot('13-freeze', f);
-    for (const k of ['Escape', 'Alt+F4', 'F11', 'Control+w', 'Control+r']) await f.keyboard.press(k).catch(() => {}); execFileSync('xdotool', ['key', 'Escape']); await sleep(900);
+    for (const k of ['Escape', 'Alt+F4', 'F11', 'Control+w', 'Control+r']) await f.keyboard.press(k).catch(() => {}); input.key('Escape'); await sleep(900);
     assert.ok(await f.evaluate(() => !!document.pointerLockElement), 'pointer lock back after Escape');
+    if (WIN) { input.key('Super'); input.key('Alt', 'Tab'); await sleep(900); assert.ok(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('freeze')), 'still in front after the Windows key and Alt+Tab'); assert.ok(await f.evaluate(() => !!document.pointerLockElement), 'pointer still locked'); }
     assert.equal(await call('sidebar').then(() => 'ran', (e) => /frozen/.test(e.message) && 'blocked'), 'blocked');
     await app.evaluate(({ app: a }) => a.quit()); await sleep(300); assert.ok(app.windows().includes(f));
-    execFileSync('xdotool', ['type', '1111']); execFileSync('xdotool', ['key', 'Return']); await f.getByText('not right').waitFor();
-    execFileSync('xdotool', ['type', '4821']); await sleep(150); await shot('14-freeze-pin', f); execFileSync('xdotool', ['key', 'Return']); await until(() => !app.windows().includes(f));
+    input.type('1111'); input.key('Return'); await f.getByText('not right').waitFor();
+    input.type('4821'); await sleep(150); await shot('14-freeze-pin', f); input.key('Return'); await until(() => !app.windows().includes(f));
   });
   await step('five wrong tries make it wait', async () => {
     await call('settings', { freezeStyle: 'desktop' }); await call('freeze'); const f = await win('freeze'); await f.locator('.still').waitFor(); await sleep(500); await shot('15-freeze-desktop', f); for (let i = 0; i < 5; i++) await call('unfreeze', '0'); assert.equal((await call('unfreeze', '4821')).ok, false);

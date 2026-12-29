@@ -340,7 +340,8 @@ function watchLibrary() {
   try { fs.watch(lib.root, { recursive: true }, (_e, name) => { if (!/\.saving$/.test(name || '')) libraryChanged(); }).on('error', () => {}); } catch {}
 }
 function startMenus() {
-  if (process.platform !== 'win32') return TEST ? [path.join(TEST, 'programs')] : [];
+  if (TEST) return [path.join(TEST, 'programs')];
+  if (process.platform !== 'win32') return [];
   return [path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft\\Windows\\Start Menu\\Programs'), path.join(app.getPath('appData'), 'Microsoft\\Windows\\Start Menu\\Programs')];
 }
 function reindex() {

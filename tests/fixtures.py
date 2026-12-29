@@ -1,5 +1,5 @@
 # Makes sample pictures, a numbered zip, icons and pretend programs for the app test.
-import sys, os, io, math, random, zipfile
+import sys, os, shutil, io, math, random, zipfile
 from PIL import Image, ImageDraw, ImageFilter
 d = sys.argv[1]
 for p in ('src', 'programs', 'src/icons'): os.makedirs(f'{d}/{p}', exist_ok=True)
@@ -36,4 +36,6 @@ ic('Orbit', (30, 30, 110), (130, 120, 255), lambda q: (q.ellipse([50,50,206,206]
 ic('Ember', (130, 40, 10), (255, 180, 60), lambda q: q.polygon([(128,46),(186,140),(162,206),(94,206),(70,140)], fill=W))
 for n in ('Calculator', 'Notepad', 'Paint', 'Sword of Ages', 'Uninstall Junk'): open(f'{d}/programs/{n}.lnk', 'w').write('x')
 for n in ('Sketchpad', 'Studio', 'Voxel', 'Orbit', 'Ember', 'Writer', 'Mixer', 'Terminal'):
-    p = f'{d}/src/{n}.exe'; open(p, 'w').write(f'#!/bin/sh\necho "$0 $@" >> "{d}/launched"\n'); os.chmod(p, 0o755)
+    p = f'{d}/src/{n}.exe'
+    if os.name == 'nt': shutil.copy(shutil.which('node') if n == 'Terminal' else r'C:\Windows\System32\whoami.exe', p)
+    else: open(p, 'w').write(f'#!/bin/sh\necho "$0 $@" >> "{d}/launched"\n'); os.chmod(p, 0o755)

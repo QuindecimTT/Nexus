@@ -8,7 +8,7 @@ OutFile "release/Nexus-Setup-${VERSION}.exe"
 InstallDir "$LOCALAPPDATA\Programs\Nexus Dashboard"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
-SetCompressorDictSize 64
+SetCompressorDictSize 16
 BrandingText "Nexus"
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "ProductName" "Nexus"
