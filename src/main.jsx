@@ -15,7 +15,7 @@ import { Backdrop } from './Backdrop.jsx';
 import { LightNav, TabArt, TabEditor, tabName, useTabMenu } from './Tabs.jsx';
 import { Tubes, useSystem, useWindows } from './Live.jsx';
 import { useAppMenu } from './Apps.jsx';
-import { AppArt, Ctx, Logo, call, nx, timeParts, useClock, useNexus } from './lib.jsx';
+import { setThumbs, AppArt, Ctx, Logo, call, nx, timeParts, useClock, useNexus } from './lib.jsx';
 import { Confirm } from './ui.jsx';
 import { Search } from './Search.jsx';
 import Home from './Home.jsx';
@@ -138,6 +138,7 @@ function Main() {
   }), []);
   const ctx = useMemo(() => ({ state, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, syncFolder: setSyncing, openTab, confirm }), [state]);
   if (!state) return null;
+  setThumbs(state);
   const Page = PAGES[route.page];
   return (
     <Ctx.Provider value={ctx}>

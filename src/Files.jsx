@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import {
   ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
 } from 'lucide-react';
-import { KIND, KindIcon, ago, bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
+import { isVeiled, KIND, KindIcon, ago, bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
 import { Ask, Btn, Empty, MenuAt, Modal, Seg, Switch, useDrop } from './ui.jsx';
 import { SyncMark, stopSync } from './Sync.jsx';
 import { tabName } from './Tabs.jsx';
@@ -73,7 +73,7 @@ function Preview({ item, count }) {
   if (!item) return <aside className="preview"><p className="none">{count > 1 ? `${count} items selected` : 'Select a file to see it here.'}</p></aside>;
   return (
     <aside className="preview" aria-label="Preview">
-      <div className={'pv k-' + item.kind}>{item.kind === 'image' ? <img src={full(item)} alt="" /> : item.kind === 'video' ? <video key={item.rel} src={full(item)} controls preload="metadata" /> : item.kind === 'audio' ? <><KindIcon kind="audio" size={54} /><audio key={item.rel} src={full(item)} controls preload="metadata" /></> : text ? <pre>{text}</pre> : <KindIcon kind={item.kind} size={64} />}</div>
+      <div className={'pv k-' + item.kind}>{item.kind === 'image' ? <img src={(isVeiled(item.rel) ? thumb : full)(item)} alt="" /> : item.kind === 'video' ? <video key={item.rel} src={full(item)} controls preload="metadata" /> : item.kind === 'audio' ? <><KindIcon kind="audio" size={54} /><audio key={item.rel} src={full(item)} controls preload="metadata" /></> : text ? <pre>{text}</pre> : <KindIcon kind={item.kind} size={64} />}</div>
       <b>{item.name}</b><dl className="props"><div><dt>Type</dt><dd>{typeName(item)}</dd></div>{!item.dir && <div><dt>Size</dt><dd>{bytes(item.size)}</dd></div>}<div><dt>Modified</dt><dd>{when(item.mtime)}</dd></div>{item.ctime > 0 && <div><dt>Created</dt><dd>{when(item.ctime)}</dd></div>}</dl>
     </aside>
   );

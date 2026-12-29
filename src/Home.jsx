@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Snowflake, Upload, X } from 'lucide-react';
-import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus } from './lib.jsx';
+import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus, isVeiled } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
+import { Pick } from './ui.jsx';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
 import Deck from './Deck.jsx';
@@ -125,18 +126,35 @@ export function Calendar() {
   );
 }
 
+/** Which folder the pictures on the home page come from. Hidden folders are not offered. */
+export function PhotosFrom() {
+  const { state, run } = useNexus(), from = state.settings.home.photosFrom;
+  const [albums] = useLoad(() => call('albums'), []);
+  const list = (albums || []).filter((a) => !isVeiled(a.rel)).map((a) => [a.rel, a.parent ? `${a.name} (${a.parent})` : a.name]);
+  if (from !== '*' && !list.some(([v]) => v === from)) list.unshift([from, from.split('/').pop() || 'Library']);
+  return <Pick label="Pictures from" value={from} options={[['*', 'All pictures'], ...list]} onChange={(v) => run(() => call('settings', { home: { ...state.settings.home, photosFrom: v } }))} />;
+}
+
 export function Spotlight() {
   const { go, state } = useNexus();
-  const [pics] = useLoad(() => call('latestPhotos', 8), []);
+  const { photosFrom: from, photosAs } = state.settings.home, grid = photosAs !== 'one';
+  const [pics] = useLoad(() => call('latestPhotos', grid ? 40 : 8, from), [state.veiled.join('|'), from, grid]);
   const [i, setI] = useState(0);
   const n = pics?.length || 0, at = n ? i % n : 0;
-  useEffect(() => { if (n < 2 || state.settings.motion === 'off') return; const t = setInterval(() => setI((x) => x + 1), 9000); return () => clearInterval(t); }, [n, state.settings.motion]);
-  if (!n) return <section className="card spotlight"><button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>Latest pictures</b><span>Add pictures or a .zip to fill this space</span></button></section>;
-  const p = pics[at], album = p.rel.split('/').slice(0, -1);
+  useEffect(() => { if (grid || n < 2 || state.settings.motion === 'off') return; const t = setInterval(() => setI((x) => x + 1), 9000); return () => clearInterval(t); }, [n, grid, state.settings.motion]);
+  const show = (p) => go({ page: 'gallery', album: p.rel.split('/').slice(0, -1).join('/'), photo: p.rel });
+  if (!n || grid) return (
+    <section className="card spot-card"><header><h2>Latest pictures</h2><span className="grow" /><PhotosFrom /></header>
+      {n ? <div className="spot-grid">{pics.map((x) => <button key={x.rel} aria-label={`Open ${x.name}`} title={x.name} onClick={() => show(x)}><img src={thumb(x)} alt="" loading="lazy" /></button>)}</div>
+        : pics && <button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>No pictures here</b><span>Add pictures or a .zip, or choose another folder</span></button>}
+    </section>
+  );
+  const p = pics[at], folder = p.rel.split('/').slice(0, -1);
   return (
     <section className="card spotlight has">
-      <button className="spot" aria-label={`Open ${p.name}`} onClick={() => go({ page: 'gallery', album: album.join('/'), photo: p.rel })}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />)}</button>
-      <div className="spot-info"><small>Latest pictures</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: album.join('/') })}>{album[album.length - 1]}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
+      <button className="spot" aria-label={`Open ${p.name}`} onClick={() => show(p)}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />)}</button>
+      <div className="spot-from"><PhotosFrom /></div>
+      <div className="spot-info"><small>Latest pictures</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: folder.join('/') })}>{folder[folder.length - 1] || 'Library'}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
     </section>
   );
 }

@@ -14,7 +14,7 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
   const errors = [], app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', ...(WIN ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), '.'], env: { ...process.env, NEXUS_TEST_DIR: dir, NODE_OPTIONS: '' } });
   app.on('window', (w) => { w.on('pageerror', (e) => errors.push(e.message)); w.on('console', (m) => m.type() === 'error' && errors.push(m.text())); });
   const p = await until(() => app.windows().find((w) => w.url().includes('view=main')), 15000); p.setDefaultTimeout(7000);
-  const call = (...a) => p.evaluate((x) => window.nexus.call(...x), a), shot = (n) => p.screenshot({ path: path.join(shots, n + '.png') });
+  const call = require('./awake')(app, p), shot = (n) => p.screenshot({ path: path.join(shots, n + '.png') });
   const rail = p.getByRole('navigation', { name: 'Main' }), nav = (l) => rail.getByRole('button', { name: l, exact: true }).click(), section = (l) => p.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: l }).click();
   const entry = (t) => p.locator('.entry', { hasText: t }), names = () => p.locator('.entry b').allTextContents(), saved = async () => (await call('state')).settings;
   await p.getByRole('textbox', { name: 'Search' }).waitFor(); await sleep(800);

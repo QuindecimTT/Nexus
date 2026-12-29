@@ -15,7 +15,7 @@ const win32 = require('./win32');
 const icons = require('./icons');
 
 const TEST = !app.isPackaged && process.env.NEXUS_TEST_DIR;
-if (TEST) global.nexusTest = { win32 };
+if (TEST) global.nexusTest = { win32, sidebar: () => showSidebar() };
 app.setPath('userData', TEST ? path.join(TEST, 'data') : path.join(app.getPath('appData'), 'Nexus Dashboard'));
 app.setAppUserModelId('com.nexus.dashboard');
 const DIST = path.join(__dirname, '..', 'dist');
@@ -168,8 +168,8 @@ function createMain(show) {
   mainWin.on('close', (e) => {
     if (freeze.on && !freeze.sessionEnding) return e.preventDefault();
     const how = store.data.settings.onClose;
-    if (how !== 'quit' && !quitting && !reallyQuit) { e.preventDefault(); send(mainWin, 'flush'); return how === 'sidebar' ? showSidebar() : mainWin.hide(); }
-    if (flushed || mainWin.webContents.isCrashed()) return;
+    if (how !== 'quit' && !quitting && !reallyQuit) { e.preventDefault(); return how === 'sidebar' ? showSidebar() : hideMain(); }
+    if (flushed || (tidy && !mainWin.isVisible()) || mainWin.webContents.isCrashed()) return;
     // Let the editor save its last words before the window goes away.
     e.preventDefault();
     const done = () => { if (!flushed) { flushed = true; mainWin.close(); } };
@@ -215,7 +215,23 @@ function setFull(on) {
   send(mainWin, 'window', { full });
 }
 
+/**
+ * Everything typed is saved before the dashboard is hidden, because a hidden page can fall asleep until it is shown again.
+ * `tidy` says that worked, so quitting from the sidebar has nothing left to wait for.
+ */
+let tidy = false, hiding = null;
+function hideMain() {
+  if (hiding || !mainWin.isVisible()) return;
+  const me = hiding = {}; tidy = false;
+  const go = () => { if (hiding !== me) return; hiding = null; if (onFlushed === saved) onFlushed = null; if (!mainWin.isDestroyed()) mainWin.hide(); };
+  const saved = () => { if (hiding === me) tidy = true; go(); };
+  onFlushed = saved;
+  send(mainWin, 'flush');
+  setTimeout(go, 600);
+}
+
 function showMain(route) {
+  hiding = null; tidy = false;
   barWin?.hide();
   if (full) setFull(true); // the screen may have changed size since
   raised = true;
@@ -338,7 +354,7 @@ function showSidebar() {
   barWin.showInactive();
   placeSidebar();
   send(barWin, 'shown');
-  if (!desktop()) mainWin.hide(); else { raised = false; win32?.bottom(mainWin); }
+  if (!desktop()) hideMain(); else { raised = false; win32?.bottom(mainWin); }
 }
 
 // ───────────────────────── tray
@@ -488,11 +504,11 @@ async function serve(req) {
       const f = inside(DIST, rel);
       return new Response(await fsp.readFile(f), { headers: { 'content-type': MIME[extOf(f)] || 'application/octet-stream' } });
     }
-    if (u.host === 'icon') return sendFile(inside(dataDir('icons'), rel), req);
+    if (u.host === 'icon') { const f = inside(dataDir('icons'), rel); return u.searchParams.has('veil') ? blurred(f) : sendFile(f, req); }
     // The library can hold anything, so only media is ever served from it, never pages or scripts.
     const abs = lib.abs(rel);
     if (!/^(image|video|audio)\//.test(MIME[extOf(abs)] || '')) return new Response('', { status: 415 });
-    if (u.host === 'thumb') return sendFile(await thumb(abs), req);
+    if (u.host === 'thumb') return veiled(rel) ? blurred(await thumb(abs)) : sendFile(await thumb(abs), req);
     if (u.host === 'file') return sendFile(abs, req);
   } catch {}
   return new Response('', { status: 404 });
@@ -510,6 +526,17 @@ async function sendFile(file, req) {
   }
   headers['content-length'] = String(Math.max(0, end - start + 1));
   return new Response(size ? Readable.toWeb(fs.createReadStream(file, { start, end })) : '', { status, headers });
+}
+
+const veiled = (rel) => store.data.veiled.some((v) => rel === v || rel.startsWith(v + '/'));
+/** Only a handful of pixels are left, so there is nothing to make out however closely someone looks. */
+async function blurred(file) {
+  let img = nativeImage.createFromPath(file);
+  if (img.isEmpty()) img = await nativeImage.createThumbnailFromPath(file, { width: 64, height: 64 }).catch(() => img);
+  if (img.isEmpty()) return new Response('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="#2a3040"/></svg>', { headers: { 'content-type': 'image/svg+xml' } });
+  const tiny = img.resize({ width: 7, quality: 'best' }), size = tiny.getSize();
+  // Drawn large and soft again, because a stretched tiny picture looks like squares.
+  return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="${size.width * 60}" height="${size.height * 60}" viewBox="0 0 ${size.width} ${size.height}"><filter id="b" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation=".7" edgeMode="duplicate"/></filter><image width="100%" height="100%" preserveAspectRatio="none" filter="url(#b)" href="${tiny.toDataURL()}"/></svg>`, { headers: { 'content-type': 'image/svg+xml' } });
 }
 
 let thumbSlots = 4; const thumbQueue = [];
@@ -700,7 +727,8 @@ function repoint(from, to) {
   if (from === to) return;
   const fix = (r) => (r === from ? to : r?.startsWith(from + '/') ? to + r.slice(from.length) : r);
   store.update((d) => {
-    d.pins = d.pins.map(fix);
+    d.settings.home.photosFrom = fix(d.settings.home.photosFrom);
+    d.pins = d.pins.map(fix); d.veiled = d.veiled.map(fix); d.covers = Object.fromEntries(Object.entries(d.covers).map(([k, v]) => [fix(k), v]));
     d.recents = d.recents.map((r) => (r.rel ? { ...r, rel: fix(r.rel), name: path.posix.basename(fix(r.rel)) } : r));
   });
 }
@@ -809,7 +837,7 @@ const api = {
   backup: async () => {
     const { pin, recents, orb, library, taskbarWas, ...rest } = store.data;
     const icons = {};
-    for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), rest.settings.wallpaper].filter(Boolean))) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => '');
+    for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), ...Object.values(rest.covers), rest.settings.wallpaper].filter(Boolean))) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => '');
     const file = TEST ? path.join(TEST, 'backup.json') : (await saveDialog( { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
     if (!file) return null;
     await fsp.writeFile(file, JSON.stringify({ nexusBackup: 1, ...rest, icons }));
@@ -822,7 +850,7 @@ const api = {
     if (b?.nexusBackup !== 1) throw new Error('That is not a Nexus backup.');
     for (const [n, data] of Object.entries(b.icons || {})) if (/^(auto|own)-[a-f0-9]+\.\w+$/.test(n) && data) await fsp.writeFile(dataDir('icons', n), Buffer.from(data, 'base64'));
     const list = (v) => (Array.isArray(v) ? v : []);
-    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'tasks']) d[k] = list(b[k]); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
+    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'veiled', 'tasks']) d[k] = list(b[k]); d.covers = Object.fromEntries(Object.entries(b.covers || {}).filter(([, v]) => typeof v === 'string' && fs.existsSync(dataDir('icons', path.basename(v))))); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
     lib.synced = store.data.synced; lib.links = store.data.links; lib.fresh();
     watchLibrary(); loginItem(); taskbar();
     registerKeys(); placeSidebar(); reindex();
@@ -1013,7 +1041,7 @@ const api = {
     if (!isUrl(target) && !fs.existsSync(target)) throw new Error('Nothing was found at that location.');
     const prev = store.data.apps.find((x) => x.id === a.id);
     const auto = prev && prev.target === target && prev.auto ? prev.auto : a.auto || await autoIcon(target);
-    const item = { id: prev?.id || id(), name, target, args: String(a.args || ''), page: a.page || prev?.page || '', icon: a.icon || null, auto, color: (a.icon || auto) ? iconColor(a.icon || auto) : null, launches: prev?.launches || 0, last: prev?.last || 0 };
+    const item = { id: prev?.id || id(), name, target, args: String(a.args || ''), page: a.page || prev?.page || '', icon: a.icon || null, auto, zoom: Math.min(2.5, Math.max(.3, +a.zoom || 1)), color: (a.icon || auto) ? iconColor(a.icon || auto) : null, launches: prev?.launches || 0, last: prev?.last || 0 };
     store.update((d) => { const i = d.apps.findIndex((x) => x.id === item.id); if (i >= 0) d.apps[i] = item; else d.apps.push(item); });
     return item;
   },
@@ -1040,7 +1068,7 @@ const api = {
     for (const p of all) await shell.trashItem(p);
     lib.fresh();
     const gone = (x) => x && rels.some((r) => x === r || x.startsWith(r + '/'));
-    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.recents = d.recents.filter((x) => !gone(x.rel)); });
+    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.veiled = d.veiled.filter((x) => !gone(x)); d.covers = Object.fromEntries(Object.entries(d.covers).filter(([k]) => !gone(k))); d.recents = d.recents.filter((x) => !gone(x.rel)); });
   },
   reveal: (p) => shell.showItemInFolder(path.isAbsolute(p) ? p : lib.abs(p)),
   openLibrary: (rel) => shell.openPath(lib.abs(rel || '')).then(() => {}),
@@ -1056,8 +1084,20 @@ const api = {
 
   // gallery
   albums: () => lib.albums(),
+  veil: (rel, on) => store.update((d) => { d.veiled = d.veiled.filter((x) => x !== rel); if (on) d.veiled.push(String(rel)); }),
+  /** A thumbnail of the person's own: `from` is a picture in the library, null asks for a file, and false goes back to the usual one. */
+  setCover: async (rel, from = null) => {
+    const icon = from === false ? null : from ? await takeIcon(lib.abs(from)) : await api.pickIcon();
+    if (!icon && from !== false) return false;
+    const old = store.data.covers[rel];
+    store.update((d) => { const { [rel]: _, ...rest } = d.covers; d.covers = icon ? { ...rest, [rel]: icon } : rest; });
+    if (old) fsp.rm(dataDir('icons', old), { force: true }).catch(() => {});
+    return true;
+  },
   album: (rel) => lib.album(rel, store.data.settings.numbering),
-  latestPhotos: async (n) => (await lib.walk()).filter((f) => f.kind === 'image' && !f.cloud).sort((a, b) => b.mtime - a.mtime).slice(0, n),
+  /** Every picture in the library, the newest here first. A copied picture keeps its old date, so when it arrived counts too. */
+  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => f.kind === 'image').sort((a, b) => at(b) - at(a)); },
+  latestPhotos: async (n, from = '*') => (await api.photos()).filter((f) => !f.cloud && !veiled(f.rel) && (from === '*' || path.posix.dirname(f.rel) === (from || '.') || (from && f.rel.startsWith(from + '/')))).slice(0, n),
   importPhotos: async (paths, dest) => {
     const zips = paths.filter((p) => /\.zip$/i.test(p)), rest = paths.filter((p) => !/\.zip$/i.test(p));
     let last = null;

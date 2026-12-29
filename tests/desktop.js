@@ -8,7 +8,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   const win = async (v) => { for (let i = 0; i < 100; i++) { const w = app.windows().find((x) => x.url().includes('view=' + v)); if (w) return w; await sleep(100); } throw new Error('no ' + v); };
   const info = async (n) => console.log(n, JSON.stringify(await app.evaluate(({ BrowserWindow, screen }) => ({ d: screen.getPrimaryDisplay().bounds, wa: screen.getPrimaryDisplay().workArea, w: BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL().split('view=')[1], w.isVisible(), w.isFullScreen(), w.isKiosk(), w.isAlwaysOnTop(), w.getBounds(), w.getContentBounds()]) }))));
   let bad = 0; const ok = (name, v, extra = '') => { console.log(v ? 'ok  ' : 'FAIL', name, extra); if (!v) bad++; };
-  const p = await win('main'); await sleep(3000); const call = (...a) => p.evaluate((x) => window.nexus.call(...x), a);
+  const p = await win('main'); await sleep(3000); const call = require('./awake')(app, p);
   const size = () => app.evaluate(({ BrowserWindow, screen }) => { const d = screen.getPrimaryDisplay().bounds; return JSON.stringify(BrowserWindow.getAllWindows().filter((w) => w.isVisible()).map((w) => { const b = w.getBounds(); return b.x === d.x && b.y === d.y && b.width === d.width && b.height === d.height; })); });
   /** Is the pixel at x,y ours? Compares the desktop with the color the page says it drew there. */
   const front = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().split('view=')[1] || 'another program');

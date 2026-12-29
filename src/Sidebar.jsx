@@ -38,6 +38,13 @@ function Orb({ hover, sys }) {
 
 const useSmall = () => { const [v, set] = useState(innerWidth < 150); useEffect(() => { const f = () => set(innerWidth < 150); addEventListener('resize', f); return () => removeEventListener('resize', f); }, []); return v; };
 
+/** A name that glides slowly to its end and back when it does not fit. */
+function Glide({ children }) {
+  const ref = useRef(), [by, set] = useState(0);
+  useEffect(() => { const b = ref.current, o = new ResizeObserver(() => set(Math.max(0, b.firstChild.offsetWidth - b.clientWidth))); o.observe(b); o.observe(b.firstChild); return () => o.disconnect(); }, []);
+  return <b ref={ref} className={by > 2 ? 'glide' : ''} style={{ '--by': -by - 4 + 'px', '--for': 3 + by / 24 + 's' }}><i>{children}</i></b>;
+}
+
 export default function Sidebar() {
   const small = useSmall(), drag = useDragWindow();
   const [state, setState] = useState(null);
@@ -76,9 +83,9 @@ export default function Sidebar() {
         <div className="s-scroll" data-scroll>
           <div className="s-group"><Item id="search" icon={Search} label="Search" onClick={() => go({ page: 'home', search: true })} />
             {s.sidebarNav && state.tabs.filter((t) => !t.hidden).map((t) => <button key={t.id} className={'s-item' + (at === t.id ? ' on' : '')} data-tab={t.id} aria-current={at === t.id ? 'page' : undefined} onClick={() => pick(t)} aria-label={tabName(t)}><span><TabArt tab={t} size={20} /></span><b>{tabName(t)}</b>{(t.type === 'link' || t.type === 'program') && <ExternalLink className="ext" size={13} aria-hidden />}</button>)}</div>
-          {s.sidebarOpen && open?.length > 0 && <div className="s-open"><h3>Open now</h3>{open.map((w) => <div key={w.id} className={'s-win' + (w.min ? ' min' : '') + (w.front ? ' front' : '')} data-tab={'win-' + w.id} style={{ '--c': w.color || 'var(--accent)' }}><button className="s-item app" aria-label={w.title} onClick={() => act(w, w.front ? 'minimize' : 'activate')}><span><WindowArt win={w} size={30} /></span><b>{w.title}</b></button><WindowActs win={w} act={act} /></div>)}</div>}
+          {s.sidebarOpen && open?.length > 0 && <div className="s-open"><h3>Open now</h3>{open.map((w) => <div key={w.id} className={'s-win' + (w.min ? ' min' : '') + (w.front ? ' front' : '')} data-tab={'win-' + w.id} style={{ '--c': w.color || 'var(--accent)' }}><button className="s-item app" aria-label={w.title} onClick={() => act(w, w.front ? 'minimize' : 'activate')}><span><WindowArt win={w} size={30} /></span><Glide>{w.title}</Glide></button><WindowActs win={w} act={act} /></div>)}</div>}
           {s.sidebarApps && <div className="s-apps">
-            {apps.map((a) => <button key={a.id} className={'s-item app' + (open?.some((w) => w.app === a.id) ? ' live' : '')} data-tab={'app-' + a.id} style={{ '--c': a.color || 'var(--accent)' }} onClick={() => call('launch', a.id).catch(fail)} aria-label={a.name}><span><AppArt app={a} size={38} /></span><b>{a.name}</b></button>)}
+            {apps.map((a) => <button key={a.id} className={'s-item app' + (open?.some((w) => w.app === a.id) ? ' live' : '')} data-tab={'app-' + a.id} style={{ '--c': a.color || 'var(--accent)' }} onClick={() => call('launch', a.id).catch(fail)} aria-label={a.name}><span><AppArt app={a} size={38} /></span><Glide>{a.name}</Glide></button>)}
             <Item id="add" icon={Plus} label="Add an icon" cls="dim" onClick={() => go({ page: 'apps', add: true })} />
           </div>}
         </div>

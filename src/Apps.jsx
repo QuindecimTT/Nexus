@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { AppWindow, FolderOpen, ImagePlus, Link, Pencil, Play, Plus, RotateCcw, Search, Trash2, ListPlus } from 'lucide-react';
 import { AppArt, ago, call, useNexus } from './lib.jsx';
 import { tabName } from './Tabs.jsx';
-import { Btn, Confirm, Empty, MenuAt, Modal, useDrop } from './ui.jsx';
+import { Btn, Confirm, Empty, MenuAt, Modal, Slider, useDrop } from './ui.jsx';
 
 const nameFrom = (t) => t.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.(exe|lnk|url|bat|cmd|appref-ms)$/i, '') || '';
 
@@ -26,6 +26,7 @@ export function AppEditor({ app, onClose }) {
         <div className={'art-pick' + (over ? ' over' : '')} {...drop}>
           <AppArt app={a} size={124} />
           <Btn icon={ImagePlus} onClick={() => run(async () => { const i = await call('pickIcon'); if (i) patch({ icon: i }); })}>Choose image</Btn>
+          {(a.icon || a.auto) && <div className="art-size"><span>Image size</span><Slider label="Image size" min={.3} max={2.5} step={.05} value={a.zoom || 1} onChange={(v) => patch({ zoom: v })} show={(v) => Math.round(v * 100) + '%'} /></div>}
           {a.icon && <Btn icon={RotateCcw} kind="ghost" onClick={() => patch({ icon: null })}>Use default</Btn>}
         </div>
         <div className="fields">

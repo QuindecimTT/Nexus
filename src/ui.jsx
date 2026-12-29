@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
 
@@ -57,7 +58,7 @@ export function MenuAt({ x, y, items, onClose }) {
   useLayoutEffect(() => {
     const r = ref.current.getBoundingClientRect();
     set({ left: Math.min(x, innerWidth - r.width - 8), top: Math.min(y, innerHeight - r.height - 8) });
-    ref.current.querySelector('button')?.focus();
+    ref.current.querySelector('button')?.focus({ preventScroll: true });
   }, [x, y]);
   useEffect(() => {
     const out = (e) => { if (!ref.current?.contains(e.target)) onClose(); };
@@ -68,10 +69,13 @@ export function MenuAt({ x, y, items, onClose }) {
     addEventListener('mousedown', out, true); addEventListener('keydown', key, true); addEventListener('blur', onClose);
     return () => { removeEventListener('mousedown', out, true); removeEventListener('keydown', key, true); removeEventListener('blur', onClose); };
   }, []);
-  return (
-    <div className="menu" ref={ref} style={pos} role="menu">
+  // Attached to the page itself: inside a card it would be cut off at the edge, and scroll what is in the card.
+  const stop = (e) => e.stopPropagation();
+  return createPortal(
+    <div className="menu" ref={ref} style={pos} role="menu" onClick={stop} onMouseDown={stop} onPointerDown={stop} onDoubleClick={stop} onKeyDown={stop} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}>
       {items.map((it, i) => it ? <button key={i} role="menuitem" className={it[3] ? 'danger' : ''} onClick={() => { onClose(); it[2](); }}>{(() => { const I = it[1]; return <I size={15} strokeWidth={1.8} aria-hidden />; })()}{it[0]}</button> : <hr key={i} />)}
-    </div>
+    </div>,
+    document.body,
   );
 }
 

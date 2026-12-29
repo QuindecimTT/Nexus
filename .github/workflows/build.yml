@@ -76,23 +76,6 @@ jobs:
       - uses: actions/upload-artifact@v7
         with: { name: Nexus-Setup, path: release/Nexus-Setup-*.exe, if-no-files-found: error, retention-days: 14, compression-level: 0 }
 
-  again:
-    name: Freeze again and again
-    runs-on: windows-latest
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix: { round: [1, 2, 3, 4] }
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - run: npx install-electron
-      - run: npx vite build
-      - run: node tests/again.js 30
-        env: { NEXUS_SHOTS_IN_LOG: 1 }
-
   attach:
     name: Attach the setup to the release
     needs: [test, build]

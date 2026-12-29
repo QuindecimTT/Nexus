@@ -11,7 +11,7 @@ const DEFAULTS = {
     // look
     scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45,
     // home page
-    home: { layout: 'deck', launch: true, running: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
+    home: { layout: 'deck', launch: true, running: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', recent: true, week: true, greeting: true, float: true, iconSize: 1 },
     // sidebar
     sidebarSide: 'left', sidebarOffset: 0, sidebarOrb: false, sidebarAutoOrb: false, sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
     // search and web
@@ -19,7 +19,7 @@ const DEFAULTS = {
     searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',
     // files, gallery, documents
     files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, foldersFirst: true, tree: true, docsIn: 'nexus' },
-    keepZips: true, tileSize: 190, numbering: 'auto', slideSeconds: 4,
+    keepZips: true, pictures: 'folders', tileSize: 190, numbering: 'auto', slideSeconds: 4,
     paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860,
     // freeze
     freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0, freezeAuto: false,
@@ -36,6 +36,8 @@ const DEFAULTS = {
   orb: null, // the middle of the circle on the screen: { x, y }
   synced: [], // folders of this computer shown under This PC: { id, name, path }
   pins: [], // library paths, or @id/... for synced folders
+  veiled: [], // pictures and folders of pictures whose thumbnails are blurred
+  covers: {}, // thumbnails somebody chose: library path to file name in icons
   recents: [], // { path, rel, name, kind, at }
   tasks: [],
   days: {}, // how many things were opened per day, for the weekly chart

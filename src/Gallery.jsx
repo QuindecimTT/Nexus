@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
-import { bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
+import { ArrowLeft, Eye, EyeOff, RotateCcw, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { bytes, call, full, isVeiled, nx, thumb, useLoad, useNexus } from './lib.jsx';
 import { tabName } from './Tabs.jsx';
-import { Ask, Btn, Empty, MenuAt, useDrop } from './ui.jsx';
+import { Ask, Btn, Empty, MenuAt, Seg, useDrop } from './ui.jsx';
 
 export function Viewer({ items, start, numbered, onClose }) {
   const { state } = useNexus();
@@ -41,6 +41,8 @@ export default function Gallery({ route }) {
   const inAlbum = route.album !== undefined;
   const [albums] = useLoad(() => call('albums'), []);
   const [album, reload] = useLoad(() => (inAlbum ? call('album', route.album) : Promise.resolve(null)), [route.album]);
+  const everything = !inAlbum && state.settings.pictures === 'all', [limit, setLimit] = useState(300);
+  const [all, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything]);
   const [open, setOpen] = useState(null);
   const [menu, setMenu] = useState(null);
   const [ask, setAsk] = useState(null);
@@ -53,9 +55,21 @@ export default function Gallery({ route }) {
   });
   const [over, drop] = useDrop(add);
   const pick = () => run(async () => { const p = await call('pickFiles', 'photos'); if (p.length) add(p); });
-  const del = (x, isAlbum) => confirm({ title: `Delete “${x.name}”?`, trash: true, text: isAlbum ? `The whole folder goes to the Recycle Bin, with its ${x.count} images and anything else in it.` : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', [x.rel]); toast('Moved to the Recycle Bin.'); reload(); }) });
+  const del = (x, isAlbum) => confirm({ title: `Delete “${x.name}”?`, trash: true, text: isAlbum ? `The whole folder goes to the Recycle Bin, with its ${x.count} images and anything else in it.` : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', [x.rel]); toast('Moved to the Recycle Bin.'); reload(); again(); }) });
+  /** Blur the thumbnail, or choose another one. The same for a picture and a folder. */
+  const looks = (rel) => {
+    const parent = state.veiled.find((v) => rel.startsWith(v + '/')), on = state.veiled.includes(rel);
+    return [
+      ...(parent ? [] : [[on ? 'Show again' : 'Hide', on ? Eye : EyeOff, () => run(() => call('veil', rel, !on))]]),
+      ['Choose thumbnail', ImagePlus, () => run(async () => { if (await call('setCover', rel)) toast('Thumbnail changed.'); })],
+      ...(state.covers[rel] ? [['Use the default thumbnail', RotateCcw, () => run(() => call('setCover', rel, false))]] : []),
+    ];
+  };
   const addBtn = <Btn icon={ImagePlus} kind="primary" onClick={pick}>Add photos or .zip</Btn>;
   const progress = prog && <div className="progress" role="status">Unpacking {prog.name}<i><b style={{ width: `${prog.n / prog.of * 100}%` }} /></i>{prog.n} of {prog.of}</div>;
+
+  const folderOf = (im) => im.rel.split('/').slice(0, -1).join('/');
+  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} className={isVeiled(im.rel) ? 'veiled' : ''} onClick={() => setOpen(i)} title={im.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })]] : []), null, ['Delete', Trash2, () => del(im), true]] }); }}><img src={thumb(im)} alt={im.name} loading="lazy" />{numbered && <span className="num">{im.n}</span>}<em>{im.name}</em></button>)}</div>;
 
   let body;
   if (inAlbum) {
@@ -64,15 +78,16 @@ export default function Gallery({ route }) {
       <header className="page-head"><div><button className="link back" onClick={() => go({ page: 'gallery' })}><ArrowLeft size={15} />All albums</button><h1>{album?.name || ''}</h1><p>{imgs.length} {imgs.length === 1 ? 'image' : 'images'}{album?.numbered ? ', numbered in file name order' : ''}</p></div>
         <div className="row">{imgs.length > 0 && <Btn icon={Play} onClick={() => setOpen(0)}>View from the start</Btn>}<Btn icon={FolderOpen} onClick={() => go({ page: String(route.album).startsWith('@') ? 'pc' : 'files', rel: route.album })}>Open in Files</Btn>{addBtn}</div></header>
       {album?.error || (album && !imgs.length) ? <Empty icon={Images} title="No images here" actions={addBtn}>{album.error || 'This folder has no images directly inside it.'}</Empty>
-        : <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} onClick={() => setOpen(i)} title={im.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); }) })], null, ['Delete', Trash2, () => del(im), true]] }); }}><img src={thumb(im)} alt={im.name} loading="lazy" />{album.numbered && <span className="num">{im.n}</span>}<em>{im.name}</em></button>)}</div>}
+        : photos(imgs, album?.numbered)}
       {open !== null && imgs[open] && <Viewer items={imgs} start={open} numbered={album.numbered} onClose={() => { setOpen(null); if (route.photo) go({ page: 'gallery', album: route.album }); }} />}
     </>;
   } else {
     body = <>
-      <header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'gallery'))}</h1><p>Every folder in your library that has images in it shows up here.</p></div><div className="row">{addBtn}</div></header>
-      {albums?.length ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
-        <span className={'stack c' + a.covers.length}>{a.covers.map((c) => <img key={c.rel} src={thumb(c)} alt="" loading="lazy" />)}</span><b>{a.name}</b><small>{a.count} {a.count === 1 ? 'image' : 'images'}{a.parent ? ` in ${a.parent}` : ''}</small></button>)}</div>
-        : albums && <Empty icon={Images} title="No pictures yet" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
+      <header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'gallery'))}</h1><p>{everything ? `All ${all?.length ?? ''} pictures in your library, the newest first.` : 'Every folder in your library that has images in it shows up here.'}</p></div><div className="row"><Seg label="Show" value={everything ? 'all' : 'folders'} onChange={(v) => { setOpen(null); run(() => call('settings', { pictures: v })); }} options={[['folders', 'Folders'], ['all', 'All pictures']]} />{addBtn}</div></header>
+      {everything && all?.length > 0 && <>{photos(all.slice(0, limit))}{all.length > limit && <div className="more-row"><Btn onClick={() => setLimit(limit + 300)}>Show more</Btn></div>}{open !== null && all[open] && <Viewer items={all} start={open} onClose={() => setOpen(null)} />}</>}
+      {everything && all?.length ? null : albums?.length && !everything ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], ...looks(a.rel), null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
+        <span className={'stack c' + (state.covers[a.rel] ? 1 : a.covers.length) + (isVeiled(a.rel) ? ' veiled' : '')}>{(state.covers[a.rel] ? [a] : a.covers).map((c) => <img key={c.rel} src={thumb(c)} alt="" loading="lazy" />)}</span><b>{a.name}</b><small>{a.count} {a.count === 1 ? 'image' : 'images'}{a.parent ? ` in ${a.parent}` : ''}</small></button>)}</div>
+        : (everything ? all : albums) && <Empty icon={Images} title="No pictures yet" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
     </>;
   }
   return <div className={'page gallery' + (over ? ' dropping' : '')} {...drop}>{body}{progress}{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}</div>;

@@ -30,7 +30,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
   await until(() => gh.address());
   if (process.env.WM) spawn(process.env.WM, { stdio: 'ignore' });
   let p = await launch();
-  const call = (...a) => p.evaluate((x) => window.nexus.call(...x), a);
+  const call = (...a) => require('./awake')(app, p)(...a);
   const nav = (l) => p.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: l }).click();
   const shot = (n, page = p) => page.screenshot({ path: path.join(shots, n + '.png') });
   await p.getByRole('textbox', { name: 'Search' }).waitFor();

@@ -7,7 +7,11 @@ export const Ctx = createContext(null);
 export const useNexus = () => useContext(Ctx);
 
 const enc = (rel) => rel.split('/').map(encodeURIComponent).join('/');
-export const thumb = (e) => `nexus://thumb/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;
+// Which thumbnails are blurred or replaced. The app sets this whenever its state changes.
+let look = { veiled: [], covers: {} };
+export const setThumbs = (s) => { look = s; };
+export const isVeiled = (rel) => look.veiled.some((v) => rel === v || rel.startsWith(v + '/'));
+export const thumb = (e) => { const own = look.covers[e.rel], veil = isVeiled(e.rel) ? '&veil=1' : ''; return own ? `nexus://icon/${own}?own${veil}` : `nexus://thumb/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}${veil}`; };
 export const full = (e) => `nexus://file/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;
 export const iconUrl = (name) => `nexus://icon/${name}`;
 
@@ -56,7 +60,7 @@ export function AppArt({ app, size = 56 }) {
   const hue = [...(app.name || '?')].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 360, 7);
   return (
     <span className={'art' + (app.icon ? ' own' : '')} style={{ width: size, height: size, '--h': hue, ...(!src && { '--c': `hsl(${hue} 85% 62%)` }) }}>
-      {src ? <img src={iconUrl(src)} alt="" draggable={false} /> : <b style={{ fontSize: size * 0.42 }}>{(app.name || '?').trim()[0]?.toUpperCase()}</b>}
+      {src ? <img src={iconUrl(src)} alt="" draggable={false} style={app.zoom && app.zoom !== 1 ? { transform: `scale(${app.zoom})`, ...(app.zoom < 1 && { objectFit: 'contain' }) } : undefined} /> : <b style={{ fontSize: size * 0.42 }}>{(app.name || '?').trim()[0]?.toUpperCase()}</b>}
     </span>
   );
 }
