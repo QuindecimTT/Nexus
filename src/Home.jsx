@@ -4,12 +4,13 @@ import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thu
 import { useAppMenu } from './Apps.jsx';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
+import Deck from './Deck.jsx';
 
 // Where icons sit: [ring, angle]. Filled nearest first, alternating sides.
 const SEATS = [[2, 0], [2, 180], [2, 38], [2, 142], [2, -38], [2, 218], [3, 0], [3, 180], [3, 35], [3, 145], [3, -35], [3, 215], [3, 66], [3, 114], [3, -66], [3, 246]];
 const RX = [0, .245, .335, .445], RY = [0, .56, .76, 1];
 
-function greeting(h) { return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
+export function greeting(h) { return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
 
 function Orbit() {
   const { state, launch, editApp, searchRef, go } = useNexus();
@@ -84,7 +85,7 @@ function System() {
   );
 }
 
-function Tasks() {
+export function Tasks() {
   const { state, run } = useNexus();
   const [text, setText] = useState('');
   const save = (t) => run(() => call('tasks', t));
@@ -99,7 +100,7 @@ function Tasks() {
 }
 
 const keyOf = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
-function Week() {
+export function Week() {
   const { state } = useNexus();
   const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return { d, n: state.days?.[keyOf(d)] || 0 }; });
   const top = Math.max(4, ...days.map((x) => x.n)), sum = days.reduce((a, x) => a + x.n, 0);
@@ -110,7 +111,7 @@ function Week() {
   );
 }
 
-function Calendar() {
+export function Calendar() {
   const now = useClock(), today = keyOf(now);
   const [off, setOff] = useState(0);
   const first = new Date(now.getFullYear(), now.getMonth() + off, 1);
@@ -124,30 +125,30 @@ function Calendar() {
   );
 }
 
-function Spotlight() {
+export function Spotlight() {
   const { go, state } = useNexus();
   const [pics] = useLoad(() => call('latestPhotos', 8), []);
   const [i, setI] = useState(0);
   const n = pics?.length || 0, at = n ? i % n : 0;
   useEffect(() => { if (n < 2 || state.settings.motion === 'off') return; const t = setInterval(() => setI((x) => x + 1), 9000); return () => clearInterval(t); }, [n, state.settings.motion]);
-  if (!n) return <section className="card spotlight"><button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>Latest photos</b><span>Add photos or a .zip to fill this space</span></button></section>;
+  if (!n) return <section className="card spotlight"><button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>Latest pictures</b><span>Add pictures or a .zip to fill this space</span></button></section>;
   const p = pics[at], album = p.rel.split('/').slice(0, -1);
   return (
     <section className="card spotlight has">
       <button className="spot" aria-label={`Open ${p.name}`} onClick={() => go({ page: 'gallery', album: album.join('/'), photo: p.rel })}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />)}</button>
-      <div className="spot-info"><small>Latest photos</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: album.join('/') })}>{album[album.length - 1]}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
+      <div className="spot-info"><small>Latest pictures</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: album.join('/') })}>{album[album.length - 1]}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
     </section>
   );
 }
 
-function Recent() {
+export function Recent({ card }) {
   const { state, openEntry, newDoc, run, toast, go } = useNexus();
   const [tab, setTab] = useState('recent');
   const [pins] = useLoad(() => call('pinned'), [state.pins]);
   const list = (tab === 'recent' ? state.recents : pins || []).slice(0, 6);
   const add = () => run(async () => { const p = await call('pickFiles'); if (p.length) { await call('import', p, 'Files'); toast(`${p.length} ${p.length === 1 ? 'file' : 'files'} added.`); go({ page: 'files', rel: 'Files' }); } });
   return (
-    <section className="recent">
+    <section className={'recent' + (card ? ' card' : '')}>
       <header><h2>Pick up again</h2><div className="tabs">{[['recent', 'Recent'], ['pinned', 'Pinned']].map(([k, t]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div><span className="grow" />
         <button className="white" onClick={newDoc}><FilePlus2 size={15} />New document</button><button className="pillb" onClick={add}><Upload size={15} />Add files</button><button className="pillb" onClick={() => run(() => call('sidebar'))}><PanelLeftClose size={15} />Shrink</button><button className="pillb ice" onClick={() => run(() => call('freeze'))}><Snowflake size={15} />Freeze</button></header>
       {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path} style={{ '--c': (KIND[r.kind] || KIND.file)[2] }}><button onClick={() => openEntry(r)}>{r.kind === 'image' && r.rel ? <img src={thumb({ ...r, mtime: r.mtime || r.at })} alt="" /> : <span className="big-kind"><KindIcon kind={r.kind} size={92} /></span>}<span className="tag">{(KIND[r.kind] || KIND.file)[1]}</span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button></li>)}</ul>
@@ -158,6 +159,7 @@ function Recent() {
 
 export default function Home() {
   const { state } = useNexus(), h = state.settings.home;
+  if (h.layout === 'deck') return <Deck />;
   const left = h.system || h.tasks || h.week, right = h.calendar || h.spotlight;
   return (
     <div className={`home${left ? ' has-l' : ''}${right ? ' has-r' : ''}`}>

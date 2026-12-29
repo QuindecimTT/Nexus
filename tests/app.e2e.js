@@ -43,7 +43,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await until(async () => (await p.getByLabel('Name', { exact: true }).inputValue()) === 'Sketchpad');
     await p.getByLabel('Name', { exact: true }).fill('My Sketchpad');
     await p.getByRole('dialog').getByRole('button', { name: 'Add icon' }).click();
-    await p.locator('.sat', { hasText: 'My Sketchpad' }).waitFor();
+    await p.locator('.launch .app', { hasText: 'My Sketchpad' }).waitFor();
     for (const n of ['Studio', 'Voxel', 'Orbit', 'Ember']) await call('saveApp', { name: n, target: src(n + '.exe'), icon: await call('iconFromPath', src(`icons/${n}.png`)) });
     const [a] = (await call('state')).apps; await call('saveApp', { ...a, icon: await call('iconFromPath', src('icons/Sketchpad.png')) });
     for (const n of ['Writer', 'Mixer', 'Terminal']) await call('saveApp', { name: n, target: src(n + '.exe'), args: n === 'Terminal' ? TERMINAL_ARGS : '' });
@@ -55,10 +55,10 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await until(() => fs.existsSync(path.join(dir, 'launched'))); assert.match(fs.readFileSync(path.join(dir, 'launched'), 'utf8'), /Terminal\.exe.* -w two words/);
   });
   await step('zip becomes a numbered album in name order', async () => {
-    await call('import', [src('broadsword concept.png'), src('Harbor.jpg')], 'Gallery/Concepts');
-    assert.equal(await call('importPhotos', [src('Mountain trip.zip')], null), 'Gallery/Mountain trip');
+    await call('import', [src('broadsword concept.png'), src('Harbor.jpg')], 'Pictures/Concepts');
+    assert.equal(await call('importPhotos', [src('Mountain trip.zip')], null), 'Pictures/Mountain trip');
     assert.ok(fs.existsSync(lib('Files/Zip archives/Mountain trip.zip')));
-    await nav('Gallery'); await p.getByText('12 images').waitFor(); await sleep(700); await shot('05-gallery');
+    await nav('Pictures'); await p.getByText('12 images').waitFor(); await sleep(700); await shot('05-gallery');
     await p.getByRole('button', { name: /Mountain trip/ }).click(); await p.locator('.photos-grid button').nth(11).waitFor();
     assert.deepEqual(await p.locator('.photos-grid button').evaluateAll((b) => b.map((x) => x.querySelector('.num').textContent + ':' + x.title)), Array.from({ length: 12 }, (_, i) => `${i + 1}:view_${i + 1}.jpg`));
     await sleep(700); await shot('06-album');
@@ -124,9 +124,17 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
   await step('smaller screens fit', async () => {
     for (let i = 0; i < 7; i++) await call('saveApp', { name: 'Extra ' + i, target: src('Writer.exe') });
     await nav('Home');
+    // The Deck: no card may cover another, or stick out of the page, at any size.
+    const size = (w, h) => app.evaluate(({ BrowserWindow }, [W, H]) => { const x = BrowserWindow.getAllWindows().find((v) => v.webContents.getURL().includes('main')); x.setResizable(true); x.setSize(W, H); }, [w, h]);
+    for (const [w, h] of [[1920, 1080], [1600, 900], [1366, 768], [1280, 720], [1024, 768]]) for (const wide of [false, true]) {
+      await size(w, h); await call('settings', { railWide: wide }); await sleep(600);
+      assert.deepEqual(await p.evaluate(() => { const c = [...document.querySelectorAll('.deck .card')].map((e) => [e.className, e.getBoundingClientRect()]), out = []; c.forEach(([n, a], i) => { if (a.right > innerWidth || a.width < 120 || a.height < 120) out.push(n + ' does not fit'); c.slice(i + 1).forEach(([m, b]) => { if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) out.push(n + ' on ' + m); }); }); if (c.length < 11) out.push('only ' + c.length + ' cards'); for (const e of document.querySelectorAll('.deck .controls, .deck .calendar, .deck .hero-main')) if (e.scrollHeight > e.clientHeight + 2) out.push(e.className + ' is cut off'); return out; }), [], `${w}x${h} ${wide}`);
+    }
+    await call('settings', { railWide: false }); await size(1280, 720); await sleep(500); await shot('10b-deck-1280'); await size(1920, 1080);
+    await call('settings', { home: { layout: 'orbit' } }); await sleep(500); await shot('01b-home-orbit');
     await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('main')); w.setResizable(true); w.setSize(1280, 720); }); await sleep(1500); await shot('10-home-1280');
     const clash = await p.evaluate(() => { const r = (e) => e.getBoundingClientRect(), hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const s = [...document.querySelectorAll('.sat')].map((e) => [e.innerText, r(e)]), bar = r(document.querySelector('.core .search-bar')), out = []; s.forEach(([n, a], i) => { if (hit(a, bar)) out.push(n + ' on search'); s.slice(i + 1).forEach(([m, b]) => hit(a, b) && out.push(n + ' on ' + m)); }); return out; });
-    assert.deepEqual(clash, []);
+    assert.deepEqual(clash, []); await call('settings', { home: { layout: 'deck' } });
   });
   await step('shrinks to a sidebar and back', async () => {
     await nav('Shrink to sidebar'); const s = await win('sidebar'); const vis = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => [w.webContents.getURL().split('view=')[1], w.isVisible()]));
@@ -134,7 +142,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await s.screenshot({ path: path.join(shots, '11-sidebar.png'), omitBackground: true });
     input.move(40, 400); await s.locator('.dock.wide').waitFor(); await sleep(600); await s.screenshot({ path: path.join(shots, '12-sidebar-wide.png'), omitBackground: true });
     input.move(900, 400); await s.locator('.dock:not(.wide)').waitFor(); input.move(40, 400); await s.locator('.dock.wide').waitFor();
-    await s.getByRole('button', { name: 'Gallery' }).click(); await p.locator('h1', { hasText: 'Gallery' }).waitFor(); await until(async () => JSON.stringify(await vis()).includes('["sidebar",false]'));
+    await s.getByRole('button', { name: 'Pictures', exact: true }).click(); await p.locator('h1', { hasText: 'Pictures' }).waitFor(); await until(async () => JSON.stringify(await vis()).includes('["sidebar",false]'));
   });
   await step('freeze locks mouse and keys, needs the passcode', async () => {
     await assert.rejects(call('setPin', '12'), /4 to 12/); await call('setPin', '4821'); await assert.rejects(call('setPin', '0000', '1111'), /not right/);

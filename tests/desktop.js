@@ -17,6 +17,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   await call('sidebar'); await sleep(1800); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(1800); await info('bar'); grab('3-sidebar');
   ok('sidebar is always on top', await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.isVisible() && w.isAlwaysOnTop() && w.webContents.getURL().includes('sidebar'))));
   await call('dashboard'); await sleep(800); await call('setPin', '4821'); await call('freeze'); const f = await win('freeze'); await sleep(2500); await info('freeze'); grab('4-freeze');
+  ok('sidebar steps aside while frozen', await app.evaluate(({ BrowserWindow }) => !BrowserWindow.getAllWindows().some((w) => w.isVisible() && w.webContents.getURL().includes('sidebar'))));
   const at = await app.evaluate(({ screen }) => screen.getCursorScreenPoint());
   input.key('Super'); await sleep(700); input.key('Alt', 'Tab'); await sleep(700); input.nudge(150, -80); input.nudge(-20, 60); await sleep(700); await info('freeze+win'); grab('5-freeze-winkey');
   ok('Windows key and Alt+Tab do nothing while frozen', (await front()).startsWith('freeze'), await front());
@@ -25,5 +26,21 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   ok('input is blocked by Windows itself', await app.evaluate(() => global.nexusTest.win32.active));
   input.type('4821'); await sleep(300); console.log('typed', await f.evaluate(() => document.querySelectorAll('.dots .on').length)); input.key('Return'); await sleep(1500); ok('passcode still works', !app.windows().includes(f)); input.nudge(30, 30); await sleep(300);
   const after = await app.evaluate(({ screen }) => screen.getCursorScreenPoint()); ok('mouse works again afterwards', after.x !== now.x, JSON.stringify(after)); grab('6-unfrozen');
+  // Freezing from the sidebar used to flash, because both windows kept climbing over each other.
+  await call('sidebar'); await sleep(1500); const bar = await win('sidebar'); await bar.evaluate(() => window.nexus.call('freeze')); await win('freeze'); await sleep(1500);
+  await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('freeze')); global.jumps = 0; w.on('blur', () => global.jumps++); });
+  let bars = 0; for (let i = 0; i < 40; i++) { bars += await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible() && w.webContents.getURL().includes('sidebar')).length); await sleep(80); }
+  grab('7-freeze-from-sidebar'); ok('freeze from the sidebar holds still', !bars && !(await app.evaluate(() => global.jumps)) && (await front()).startsWith('freeze'), `${bars} ${await app.evaluate(() => global.jumps)} ${await front()}`);
+  input.type('4821'); input.key('Return'); await sleep(1500); ok('and goes back to the sidebar', await app.evaluate(({ BrowserWindow }) => { const v = (n) => BrowserWindow.getAllWindows().some((w) => w.isVisible() && w.webContents.getURL().includes('view=' + n)); return v('sidebar') && !v('main') && !v('freeze'); }));
+  // Open windows, like the taskbar shows them.
+  const list = await call('windows'); console.log('windows', JSON.stringify(list.map((w) => [w.title, w.exe, w.icon, w.min]))); const pad = list.find((w) => /notepad/i.test(w.exe + w.title)); ok('Notepad is listed as open, with its icon', !!pad?.icon); ok('Nexus does not list itself', !list.some((w) => /Nexus sidebar|Nexus is frozen/.test(w.title)));
+  if (pad) { await call('windowDo', pad.id, 'minimize'); await sleep(900); ok('a window can be minimized', (await call('windows')).find((w) => w.id === pad.id)?.min === true); await call('windowDo', pad.id, 'activate'); await sleep(900); ok('and brought back', (await call('windows')).find((w) => w.id === pad.id)?.min === false); const n = (await call('windows')).length; await call('windowDo', pad.id, 'close'); await sleep(1500); ok('and closed', (await call('windows')).length === n - 1); }
+  // Icons out of real programs.
+  const px = async (exe) => { const n = await call('autoIcon', exe); return n ? app.evaluate(({ nativeImage }, f) => { const i = nativeImage.createFromPath(f), b = i.toBitmap(); let seen = 0; for (let k = 3; k < b.length; k += 4) seen += b[k] > 20; return { w: i.getSize().width, filled: seen / (b.length / 4) }; }, path.join(dir, 'data/icons', n)) : null; };
+  for (const exe of [process.execPath, require('electron'), 'C:\\Windows\\explorer.exe', 'C:\\Windows\\regedit.exe', 'C:\\Program Files\\Git\\git-bash.exe']) if (fs.existsSync(exe)) { const r = await px(exe); ok('icon of ' + path.basename(exe), r && r.w >= 48 && r.filled > .1, JSON.stringify(r)); }
+  // Standing in for the desktop.
+  const bar0 = await app.evaluate(() => global.nexusTest.win32.taskbar()); await call('settings', { hideTaskbar: true }); await sleep(900); ok('taskbar can slide away', (await app.evaluate(() => global.nexusTest.win32.taskbar())) & 1); await call('settings', { hideTaskbar: false }); await sleep(900); ok('and comes back as it was', (await app.evaluate(() => global.nexusTest.win32.taskbar())) === bar0);
+  await call('dashboard'); await call('settings', { desktopMode: true }); await sleep(600); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(2500); grab('8-desktop'); const vis = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).map((w) => w.webContents.getURL().split('view=')[1]).sort().join()); ok('as the desktop, Nexus stays behind and the sidebar appears', vis === 'main,sidebar' && (await front()) === 'another program', vis + ' ' + await front());
+  ok('the Recycle Bin can be counted', (await call('bin')) !== null, JSON.stringify(await call('bin')));
   process.kill(await app.evaluate(() => process.pid)); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -16,17 +16,17 @@ test('zip photos come out in number order', async () => {
   const d = tmp(), lib = new Library(path.join(d, 'lib'));
   const z = zip(d, 'Trip.zip', "for n in ['10','2','1','33']: z.writestr('Trip/photo_%s.jpg'%n,'x')\nz.writestr('__MACOSX/junk','x')");
   const r = await lib.unzip(z);
-  assert.equal(r.rel, 'Gallery/Trip');
+  assert.equal(r.rel, 'Pictures/Trip');
   const a = await lib.album(r.rel);
   assert.ok(a.numbered);
   assert.deepEqual(a.images.map((i) => [i.n, i.name]), [[1, 'photo_1.jpg'], [2, 'photo_2.jpg'], [3, 'photo_10.jpg'], [4, 'photo_33.jpg']]);
-  assert.equal((await lib.unzip(z)).rel, 'Gallery/Trip (2)');
+  assert.equal((await lib.unzip(z)).rel, 'Pictures/Trip (2)');
 });
 
 test('albums without numbers are not numbered', async () => {
   const d = tmp(), lib = new Library(d);
-  for (const n of ['cat.png', 'dog.png']) fs.writeFileSync(path.join(d, 'Gallery', n), 'x');
-  assert.equal((await lib.album('Gallery')).numbered, false);
+  for (const n of ['cat.png', 'dog.png']) fs.writeFileSync(path.join(d, 'Pictures', n), 'x');
+  assert.equal((await lib.album('Pictures')).numbered, false);
 });
 
 test('a zip cannot write outside its folder, and a bad zip leaves nothing behind', async () => {
@@ -36,7 +36,7 @@ test('a zip cannot write outside its folder, and a bad zip leaves nothing behind
   assert.ok(!fs.existsSync(path.join(d, 'escape.txt')) && !fs.existsSync(path.join(d, 'lib', 'escape.txt')));
   fs.writeFileSync(path.join(d, 'bad.zip'), 'nope');
   await assert.rejects(lib.unzip(path.join(d, 'bad.zip')), /could not be read/);
-  assert.ok(!fs.existsSync(path.join(d, 'lib', 'Gallery', 'bad')));
+  assert.ok(!fs.existsSync(path.join(d, 'lib', 'Pictures', 'bad')));
 });
 
 test('library paths stay inside the library', async () => {
@@ -141,4 +141,55 @@ test('saved settings from an older version keep their values and gain the new on
   const s = mergeSettings({ name: 'Sam', files: { view: 'list' }, junk: 1 });
   assert.equal(s.name, 'Sam'); assert.equal(s.files.view, 'list'); assert.equal(s.files.ext, true); assert.equal(s.junk, undefined);
   assert.deepEqual(mergeTabs([{ id: 'zz', type: 'board' }]).map((t) => t.id), ['home', 'apps', 'files', 'pc', 'gallery', 'docs', 'zz']);
+});
+
+test('a synced folder is one folder in both places, and nothing is lost when it starts', async () => {
+  const d = tmp(), lib = new Library(path.join(d, 'lib')), win = path.join(d, 'win', 'Documents');
+  fs.mkdirSync(path.join(win, 'Letters'), { recursive: true }); fs.writeFileSync(path.join(win, 'same.txt'), 'windows'); fs.writeFileSync(path.join(win, 'Letters', 'a.txt'), '1');
+  fs.writeFileSync(lib.abs('Documents/same.txt'), 'nexus'); fs.mkdirSync(lib.abs('Documents/Letters')); fs.writeFileSync(lib.abs('Documents/Letters/b.txt'), '2');
+  assert.equal(await lib.sync('Documents', win), 2);
+  assert.deepEqual((await lib.list('Documents')).map((e) => e.name + ' ' + e.sync).sort(), ['Letters in', 'same (2).txt in', 'same.txt in']);
+  assert.equal(fs.readFileSync(path.join(win, 'same.txt'), 'utf8'), 'windows'); assert.equal(fs.readFileSync(path.join(win, 'same (2).txt'), 'utf8'), 'nexus');
+  assert.deepEqual(fs.readdirSync(path.join(win, 'Letters')).sort(), ['a.txt', 'b.txt']);
+  assert.equal((await lib.list('')).find((e) => e.name === 'Documents').sync, 'on');
+  assert.equal(lib.rel(path.join(win, 'Letters', 'a.txt')), 'Documents/Letters/a.txt'); assert.ok((await lib.walk()).some((e) => e.rel === 'Documents/Letters/a.txt'));
+  assert.equal(await lib.move('Documents/Letters/a.txt', 'Files'), 'Files/a.txt'); assert.ok(!fs.existsSync(path.join(win, 'Letters', 'a.txt')));
+  assert.equal(await lib.rename('Documents/same.txt', 'other.txt'), 'Documents/other.txt'); assert.ok(fs.existsSync(path.join(win, 'other.txt')));
+  await assert.rejects(lib.rename('Documents', 'x'), /live sync/); await assert.rejects(lib.move('Documents', 'Files'), /live sync/); assert.throws(() => lib.own('Documents'), /live sync/);
+  await assert.rejects(lib.sync('Files', win), /already synced/); await assert.rejects(lib.sync('Files', path.join(d, 'lib', 'x')), /outside/); assert.throws(() => lib.abs('Documents/../../..'), /outside/);
+  assert.ok(lib.isProtected(win) && lib.isProtected(path.join(d, 'win')));
+  fs.rmSync(win, { recursive: true }); assert.equal((await lib.list('')).find((e) => e.name === 'Documents').sync, 'lost');
+});
+
+test('the library can move, and comes back whole when that fails', async () => {
+  const d = tmp(), lib = new Library(path.join(d, 'old')), to = path.join(d, 'new');
+  fs.writeFileSync(lib.abs('Files/a.txt'), 'a'); fs.mkdirSync(lib.abs('Files/deep')); fs.writeFileSync(lib.abs('Files/deep/b.txt'), 'b');
+  fs.mkdirSync(path.join(to, 'Files'), { recursive: true }); fs.writeFileSync(path.join(to, 'Files', 'a.txt'), 'already here');
+  const shift = lib.shift; let n = 0; lib.shift = function (...a) { if (++n === 2) throw new Error('disk trouble'); return shift.apply(this, a); };
+  await assert.rejects(lib.relocate(to), /disk trouble/); lib.shift = shift;
+  assert.equal(fs.readFileSync(path.join(d, 'old/Files/a.txt'), 'utf8'), 'a'); assert.equal(fs.readFileSync(path.join(d, 'old/Files/deep/b.txt'), 'utf8'), 'b'); assert.deepEqual(fs.readdirSync(path.join(to, 'Files')), ['a.txt']); assert.equal(lib.root, path.join(d, 'old'));
+  await assert.rejects(lib.relocate(path.join(d, 'old', 'inside')), /outside/);
+  await lib.relocate(to); assert.equal(lib.root, to); assert.ok(!fs.existsSync(path.join(d, 'old')));
+  assert.deepEqual(['a.txt', 'a (2).txt', 'deep/b.txt'].map((f) => fs.readFileSync(lib.abs('Files/' + f), 'utf8')), ['already here', 'a', 'b']);
+});
+
+test('icons are read out of .ico and .exe files, and found next to a launcher', async () => {
+  const icons = require('../electron/icons'), d = tmp();
+  // A 2x2 picture: 32-bit with alpha, then 4-bit with a palette and a mask.
+  const dib = (bpp, pal, rows, mask) => { const h = Buffer.alloc(40); h.writeUInt32LE(40, 0); h.writeInt32LE(2, 4); h.writeInt32LE(4, 8); h.writeUInt16LE(1, 12); h.writeUInt16LE(bpp, 14); if (pal.length) h.writeUInt32LE(pal.length / 4, 32); return Buffer.concat([h, Buffer.from(pal), Buffer.from(rows), Buffer.from(mask)]); };
+  const deep = dib(32, [], [0, 0, 255, 255, 0, 255, 0, 128, 255, 0, 0, 255, 9, 9, 9, 0], [0, 0, 0, 0, 0, 0, 0, 0]), old = dib(4, [0, 0, 0, 0, 10, 20, 30, 0], [0x11, 0, 0, 0, 0x10, 0, 0, 0], [0, 0, 0, 0, 0x40, 0, 0, 0]);
+  const dir = (w, bpp, len, last) => { const b = Buffer.alloc(typeof last === 'object' ? 14 : 16); b[0] = b[1] = w; b.writeUInt16LE(1, 4); b.writeUInt16LE(bpp, 6); b.writeUInt32LE(len, 8); if (b.length === 16) b.writeUInt32LE(last, 12); else b.writeUInt16LE(last.id, 12); return b; };
+  const ico = Buffer.concat([Buffer.from([0, 0, 1, 0, 2, 0]), dir(1, 4, old.length, 38), dir(2, 32, deep.length, 38 + old.length), old, deep]);
+  const a = icons.fromIco(ico); assert.equal(a.size, 2); assert.deepEqual([...a.bgra], [255, 0, 0, 255, 0, 0, 0, 0, 0, 0, 255, 255, 0, 128, 0, 128]);
+  assert.deepEqual([...icons.fromIco(Buffer.concat([Buffer.from([0, 0, 1, 0, 1, 0]), dir(2, 4, old.length, 22), old])).bgra].filter((_, i) => i % 4 === 3), [255, 0, 255, 255]);
+  // The smallest .exe that holds an icon.
+  const exe = Buffer.alloc(0x600 + 200), rva = 0x1000, raw = 0x200, res = exe.subarray(raw); exe.write('MZ'); exe.writeUInt32LE(0x40, 60); const pe = exe.subarray(0x40); pe.write('PE'); pe.writeUInt16LE(1, 6); pe.writeUInt16LE(240, 20); pe.writeUInt16LE(0x20b, 24); pe.writeUInt32LE(rva, 24 + 112 + 16);
+  const sec = exe.subarray(0x40 + 24 + 240); sec.writeUInt32LE(0x400, 8); sec.writeUInt32LE(rva, 12); sec.writeUInt32LE(0x400, 16); sec.writeUInt32LE(raw, 20);
+  const table = (at, rows) => { res.writeUInt16LE(rows.length, at + 14); rows.forEach(([id, off, sub], i) => { res.writeUInt32LE(id, at + 16 + i * 8); res.writeUInt32LE(sub ? (off | 0x80000000) >>> 0 : off, at + 20 + i * 8); }); }, data = (at, to, len) => { res.writeUInt32LE(rva + to, at); res.writeUInt32LE(len, at + 4); };
+  table(0, [[3, 64, 1], [14, 96, 1]]); table(64, [[7, 128, 1]]); table(96, [[1, 160, 1]]); table(128, [[1033, 192]]); table(160, [[1033, 208]]); data(192, 256, deep.length); data(208, 400, 20); deep.copy(res, 256); Buffer.concat([Buffer.from([0, 0, 1, 0, 1, 0]), dir(2, 32, deep.length, { id: 7 })]).copy(res, 400);
+  const app = path.join(d, 'Discord', 'app-1.0.9'); fs.mkdirSync(app, { recursive: true }); fs.writeFileSync(path.join(app, 'Discord.exe'), exe);
+  assert.equal(Buffer.compare((await icons.fromExe(path.join(app, 'Discord.exe'))).bgra, a.bgra), 0);
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]), Buffer.alloc(8), Buffer.from([0, 0, 1, 0, 0, 0, 1, 0, 8, 6, 0, 0])]); fs.writeFileSync(path.join(d, 'Discord', 'app.png'), png); fs.writeFileSync(path.join(d, 'Discord', 'uninstall icon.png'), png); fs.writeFileSync(path.join(d, 'Discord', 'Update.exe'), 'not really a program');
+  assert.ok((await icons.iconFor(path.join(d, 'Discord', 'Update.exe'))).png); assert.equal((await icons.iconFor(path.join(app, 'Discord.exe'))).size, 256); assert.equal((await icons.besideExe(path.join(d, 'Discord', 'Update.exe'))).p, path.join(d, 'Discord', 'app.png'));
+  fs.writeFileSync(path.join(d, 'plain.exe'), 'MZ'); assert.equal(await icons.iconFor(path.join(d, 'plain.exe')), null);
 });

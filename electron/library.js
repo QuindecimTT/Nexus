@@ -55,6 +55,9 @@ async function isNexusDoc(file) {
 
 const within = (root, p) => p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 
+/** The address of something that was just put in a folder. */
+const under = (rel, abs) => (rel ? rel + '/' : '') + path.basename(abs);
+
 /** Names Windows marks as hidden in a folder. */
 const hiddenIn = (dir) => new Promise((ok) => {
   if (process.platform !== 'win32') return ok(new Set());
@@ -66,8 +69,17 @@ class Library {
   constructor(root) {
     this.root = path.resolve(root);
     this.synced = []; // folders of the computer, addressed as @id/path
-    for (const d of ['Documents', 'Gallery', 'Files']) fs.mkdirSync(path.join(this.root, d), { recursive: true });
+    this.links = []; // library folders on live sync: { rel, path }. They hold no copy, they are the Windows folder itself.
+    this.makeFolders();
   }
+
+  makeFolders() { for (const d of ['Documents', 'Pictures', 'Files']) fs.mkdirSync(path.join(this.root, d), { recursive: true }); }
+
+  /** The live sync a library address falls under, if any. */
+  link(rel) { return this.links.filter((l) => rel === l.rel || String(rel).startsWith(l.rel + '/')).sort((a, b) => b.rel.length - a.rel.length)[0] || null; }
+
+  /** Forget the remembered file list, because something changed. */
+  fresh() { this.seen = null; }
 
   /** A Nexus address to a real path. Plain addresses are in the library, @id ones in a synced folder. */
   abs(rel = '') {
@@ -77,6 +89,9 @@ class Library {
       const s = this.synced.find((x) => x.id === m[1]);
       if (!s) throw new Error('That folder is no longer connected to Nexus.');
       root = path.resolve(s.path); rest = rest.slice(m[0].length);
+    } else {
+      const l = this.link(rest);
+      if (l) { root = path.resolve(l.path); rest = rest.slice(l.rel.length + 1); }
     }
     const p = path.resolve(root, rest);
     if (!within(root, p)) throw new Error('That path is outside the library.');
@@ -87,6 +102,8 @@ class Library {
   rel(abs) {
     const p = path.resolve(abs), slash = (r) => path.relative(r, p).split(path.sep).join('/');
     if (within(this.root, p)) return slash(this.root);
+    const l = this.links.filter((x) => within(path.resolve(x.path), p)).sort((a, b) => b.path.length - a.path.length)[0];
+    if (l) return [l.rel, slash(path.resolve(l.path))].filter(Boolean).join('/');
     const s = this.synced.filter((x) => within(path.resolve(x.path), p)).sort((a, b) => b.path.length - a.path.length)[0];
     return s ? [`@${s.id}`, slash(path.resolve(s.path))].filter(Boolean).join('/') : null;
   }
@@ -94,84 +111,151 @@ class Library {
   /** Folders that Nexus will not rename, move or delete. */
   isProtected(abs) {
     const p = path.resolve(abs).toLowerCase();
-    if (p === this.root.toLowerCase() || p === path.parse(path.resolve(abs)).root.toLowerCase() || this.synced.some((s) => path.resolve(s.path).toLowerCase() === p)) return true;
+    if (p === this.root.toLowerCase() || p === path.parse(path.resolve(abs)).root.toLowerCase() || [...this.synced, ...this.links].some((s) => path.resolve(s.path).toLowerCase() === p)) return true;
     const env = process.env;
     const homes = [env.USERPROFILE, env.HOME, env.APPDATA, env.LOCALAPPDATA].filter(Boolean).map((x) => x.toLowerCase());
+    if ([this.root, ...this.links.map((l) => path.resolve(l.path))].some((x) => x.toLowerCase().startsWith(p + path.sep))) return true;
     const system = [env.SystemRoot, env.ProgramFiles, env['ProgramFiles(x86)'], env.ProgramData].filter(Boolean).map((x) => x.toLowerCase());
     return homes.some((h) => h === p || h.startsWith(p + path.sep)) || system.some((x) => p === x || p.startsWith(x + path.sep));
   }
 
   guard(abs) { if (this.isProtected(abs)) throw new Error('Nexus will not change this folder, because Windows or Nexus depends on it.'); return abs; }
 
+  /** A library address that may be renamed, moved or deleted, as a real path. */
+  own(rel) {
+    if (this.links.some((l) => l.rel === rel || l.rel.startsWith(rel + '/'))) throw new Error('This folder is on live sync. Stop syncing it first.');
+    return this.guard(this.abs(rel));
+  }
+
   /** Replaced by the app with a move to the Recycle Bin. */
   async discard(abs) { await fsp.rm(abs, { recursive: true }); }
 
-  contains(abs) { return within(this.root, path.resolve(abs)); }
+  contains(abs) { return [this.root, ...this.links.map((l) => path.resolve(l.path))].some((r) => within(r, path.resolve(abs))); }
 
-  async entry(abs, dirent) {
+  async entry(abs, rel = this.rel(abs)) {
     const st = await fsp.stat(abs);
-    const name = path.basename(abs);
+    const l = rel && !rel.startsWith('@') ? this.link(rel) : null, name = l?.rel === rel ? path.posix.basename(rel) : path.basename(abs);
     const dir = st.isDirectory();
-    return { name, rel: this.rel(abs), dir, kind: dir ? 'folder' : kindOf(name), size: dir ? 0 : st.size, mtime: st.mtimeMs, ctime: st.birthtimeMs };
+    return { name, rel, ...(l && { sync: l.rel === rel ? 'on' : 'in' }), ...(st.size > 1024 && st.blocks === 0 && { cloud: true }), dir, kind: dir ? 'folder' : kindOf(name), size: dir ? 0 : st.size, mtime: st.mtimeMs, ctime: st.birthtimeMs };
   }
 
   async list(rel = '') {
     const dir = this.abs(rel);
-    const synced = String(rel).startsWith('@');
+    const synced = String(rel).startsWith('@') || !!this.link(rel), at = (n) => (rel ? rel + '/' + n : n);
     const [names, hidden] = await Promise.all([fsp.readdir(dir), synced ? hiddenIn(dir) : new Set()]);
-    const out = (await Promise.all(names.filter((n) => !JUNK.test(n)).map((n) => this.entry(path.join(dir, n)).catch(() => null)))).filter(Boolean);
+    const out = (await Promise.all(names.filter((n) => !JUNK.test(n)).map((n) => this.entry(this.abs(at(n)), at(n)).catch(() => (this.links.some((l) => l.rel === at(n)) ? { name: n, rel: at(n), dir: true, kind: 'folder', size: 0, mtime: 0, ctime: 0, sync: 'lost' } : null))))).filter(Boolean);
     for (const e of out) if (hidden.has(e.name) || /^[.$]/.test(e.name)) e.hidden = true;
     // Counting what is in each folder is cheap in the library, but not in something like C:\Windows.
-    if (!synced) await Promise.all(out.filter((e) => e.dir).map(async (e) => {
+    if (!synced) await Promise.all(out.filter((e) => e.dir && e.sync !== 'lost').map(async (e) => {
       e.count = (await fsp.readdir(this.abs(e.rel)).catch(() => [])).filter((n) => !JUNK.test(n)).length;
     }));
     return out.sort((a, b) => b.dir - a.dir || naturalCompare(a.name, b.name));
   }
 
-  /** Every file below a folder, as entries. */
-  async walk(rel = '') {
+  /** Every file in the library, as entries. Remembered until something changes, because synced folders can be large. */
+  async walk() {
+    if (this.seen && Date.now() - this.seen.at < 60000) return this.seen.list;
+    const mine = this.seen = { at: Date.now() };
+    mine.list = this.walkAll().catch((e) => { if (this.seen === mine) this.seen = null; throw e; });
+    return mine.list;
+  }
+
+  async walkAll() {
     const out = [];
-    const visit = async (dir) => {
-      const items = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []);
+    const visit = async (dir, rel) => {
+      const items = await fsp.readdir(dir, { withFileTypes: true }).catch(() => []), files = [];
       for (const d of items) {
-        if (JUNK.test(d.name) || d.isSymbolicLink()) continue;
-        const p = path.join(dir, d.name);
-        if (d.isDirectory()) await visit(p);
-        else { const e = await this.entry(p).catch(() => null); if (e) out.push(e); }
+        if (JUNK.test(d.name) || d.isSymbolicLink() || out.length > 60000) continue;
+        const r = rel ? rel + '/' + d.name : d.name, linked = this.links.length && this.link(r);
+        const p = linked ? this.abs(r) : path.join(dir, d.name);
+        if (linked && (/^(node_modules|\.git)$/.test(d.name) || p === this.root)) continue; // the library may itself sit inside a synced folder
+        if (d.isDirectory()) await visit(p, r); else files.push([p, r]);
       }
+      out.push(...(await Promise.all(files.map(([p, r]) => this.entry(p, r).catch(() => null)))).filter(Boolean));
     };
-    await visit(this.abs(rel));
+    await visit(this.root, '');
     return out;
+  }
+
+  /** Move one thing, also between drives. The original only goes once the copy is complete. */
+  async shift(from, to) {
+    try { await fsp.rename(from, to); } catch (e) {
+      if (e.code !== 'EXDEV') throw e;
+      try { await fsp.cp(from, to, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true }); } catch (x) { await fsp.rm(to, { recursive: true, force: true }); throw x; }
+      await this.discard(from);
+    }
+  }
+
+  /** Move everything in one folder into another. Nothing is overwritten: a file with a taken name gets a number. */
+  async pour(from, to, log = []) {
+    await fsp.mkdir(to, { recursive: true });
+    let n = 0;
+    for (const name of await fsp.readdir(from)) {
+      if (JUNK.test(name)) continue;
+      const a = path.join(from, name), b = path.join(to, name), [sa, sb] = await Promise.all([fsp.lstat(a), fsp.lstat(b).catch(() => null)]);
+      if (sa.isDirectory() && sb?.isDirectory()) { n += await this.pour(a, b, log); await fsp.rmdir(a).catch(() => {}); } else { const c = sb ? await uniquePath(b) : b; await this.shift(a, c); log.push([a, c]); n++; }
+    }
+    this.fresh();
+    return n;
+  }
+
+  /** Put a library folder on live sync with a real one. What was in it moves there, so there is only ever one copy. */
+  async sync(rel, target) {
+    const to = path.resolve(target), low = (p) => p.toLowerCase();
+    if (!rel || rel.startsWith('@')) throw new Error('Only folders in the Nexus library can be synced.');
+    if (this.link(rel)) throw new Error('This folder is already on live sync.');
+    if (this.links.some((l) => l.rel.startsWith(rel + '/'))) throw new Error('A folder inside this one is on live sync. Stop syncing that one first.');
+    if (within(this.root, to)) throw new Error('Choose a folder outside the Nexus library.');
+    if (this.links.some((l) => low(path.resolve(l.path)) === low(to))) throw new Error('That folder is already synced with another Nexus folder.');
+    if (to === path.parse(to).root) throw new Error('Choose a folder, not a whole drive. Drives can be opened under This PC.');
+    const from = path.join(this.root, rel);
+    if (!(await fsp.stat(from)).isDirectory()) throw new Error('Only folders can be synced.');
+    const moved = await this.pour(from, to);
+    this.links.push({ rel, path: to });
+    this.fresh();
+    return moved;
+  }
+
+  /** Move the whole library somewhere else. If anything goes wrong, what was already moved comes back. */
+  async relocate(target) {
+    const to = path.resolve(target), old = this.root;
+    if (to === old) return;
+    if (within(old, to)) throw new Error('Choose a folder outside the current library.');
+    if (this.links.some((l) => within(path.resolve(l.path), to))) throw new Error('That is inside a folder on live sync. Choose another place.');
+    const log = [];
+    try { await this.pour(old, to, log); } catch (e) {
+      for (const [a, b] of log.reverse()) await fsp.mkdir(path.dirname(a), { recursive: true }).then(() => this.shift(b, a)).catch(() => {});
+      this.fresh();
+      throw e;
+    }
+    await fsp.rmdir(old).catch(() => {});
+    this.root = to; this.makeFolders(); this.fresh();
   }
 
   async mkdir(rel, name) {
     const p = await uniquePath(path.join(this.abs(rel), safeName(name)));
     await fsp.mkdir(p);
-    return this.rel(p);
+    return under(rel, p);
   }
 
   async rename(rel, name) {
-    const from = this.guard(this.abs(rel));
+    const from = this.own(rel);
     let to = path.join(path.dirname(from), safeName(name));
     if (to === from) return rel;
     if (to.toLowerCase() !== from.toLowerCase()) to = await uniquePath(to);
     await fsp.rename(from, to);
-    return this.rel(to);
+    this.fresh();
+    return under(path.posix.dirname(rel).replace(/^\.$/, ''), to);
   }
 
   async move(rel, destRel) {
-    const from = this.abs(rel), dest = this.abs(destRel);
-    this.guard(from);
+    const from = this.own(rel), dest = this.abs(destRel);
     if (within(from, dest)) throw new Error('A folder cannot be moved into itself.');
     if (path.dirname(from) === dest) return rel;
     const to = await uniquePath(path.join(dest, path.basename(from)));
-    try { await fsp.rename(from, to); } catch (e) {
-      if (e.code !== 'EXDEV') throw e;
-      // Another drive: copy it all first, and only then let go of the original.
-      await fsp.cp(from, to, { recursive: true, errorOnExist: true, force: false, preserveTimestamps: true });
-      await this.discard(from);
-    }
-    return this.rel(to);
+    await this.shift(from, to);
+    this.fresh();
+    return under(destRel, to);
   }
 
   /** Copy things that are already in Nexus. A copy next to its original gets a new name. */
@@ -180,7 +264,8 @@ class Library {
   async newFile(rel, name) {
     const p = await uniquePath(path.join(this.abs(rel), safeName(name)));
     await fsp.writeFile(p, '', { flag: 'wx' });
-    return this.rel(p);
+    this.fresh();
+    return under(rel, p);
   }
 
   /** Size and counts of a file or everything in a folder. Gives up counting after a while in huge ones. */
@@ -214,8 +299,9 @@ class Library {
       if (dest === from || dest.startsWith(from + path.sep)) throw new Error('A folder cannot be copied into itself.');
       const to = await uniquePath(path.join(dest, safeName(path.basename(from))));
       await fsp.cp(from, to, { recursive: true, errorOnExist: true, force: false });
-      done.push(this.rel(to));
+      done.push(under(destRel, to));
     }
+    this.fresh();
     return done;
   }
 
@@ -233,8 +319,8 @@ class Library {
       return {
         rel: rel === '.' ? '' : rel,
         name: rel === '.' ? 'Library' : path.posix.basename(rel),
-        parent: path.posix.dirname(rel).replace(/^(\.|Gallery)$/, '').replace(/^Gallery\//, ''),
-        count: imgs.length, covers: imgs.slice(0, 3).map(({ rel, mtime }) => ({ rel, mtime })),
+        parent: path.posix.dirname(rel).replace(/^(\.|Pictures)$/, '').replace(/^Pictures\//, ''),
+        count: imgs.length, covers: imgs.filter((i) => !i.cloud).slice(0, 3).map(({ rel, mtime }) => ({ rel, mtime })),
         mtime: Math.max(...imgs.map((i) => i.mtime)),
       };
     }).sort((a, b) => collator.compare(a.rel, b.rel));
@@ -244,12 +330,12 @@ class Library {
   async album(rel, numbering = 'auto') {
     const images = (await this.list(rel)).filter((e) => e.kind === 'image').sort((a, b) => naturalCompare(a.name, b.name));
     const numbered = numbering === 'always' ? images.length > 0 : numbering === 'never' ? false : images.length > 0 && images.filter((i) => /\d/.test(path.parse(i.name).name)).length * 2 >= images.length;
-    return { rel, name: rel ? path.basename(this.abs(rel)) : 'Library', numbered, images: images.map((im, i) => ({ ...im, n: i + 1 })) };
+    return { rel, name: rel.startsWith('@') ? path.basename(this.abs(rel)) : path.posix.basename(rel) || 'Library', numbered, images: images.map((im, i) => ({ ...im, n: i + 1 })) };
   }
 
   async docs() {
     const all = (await this.walk()).filter((e) => e.kind === 'doc');
-    const ok = await Promise.all(all.map((e) => (/^html?$/.test(extOf(e.name)) ? isNexusDoc(this.abs(e.rel)) : true)));
+    const ok = await Promise.all(all.map((e) => (/^html?$/.test(extOf(e.name)) ? !e.cloud && isNexusDoc(this.abs(e.rel)) : true)));
     return all.filter((_, i) => ok[i]).sort((a, b) => b.mtime - a.mtime);
   }
 
@@ -281,11 +367,12 @@ class Library {
     await fsp.mkdir(dir, { recursive: true });
     const p = await uniquePath(path.join(dir, safeName(name) + '.html'));
     await fsp.writeFile(p, docHtml(path.parse(p).name, body), { flag: 'wx' });
-    return this.rel(p);
+    this.fresh();
+    return under('Documents', p);
   }
 
   /** Unpack a .zip into its own new folder. Returns the folder. */
-  async unzip(zipAbs, destRel = 'Gallery', onProgress = () => {}) {
+  async unzip(zipAbs, destRel = 'Pictures', onProgress = () => {}) {
     const zip = await new Promise((ok, no) => yauzl.open(zipAbs, { lazyEntries: true, autoClose: false }, (e, z) => (e ? no(new Error('This .zip could not be read. It may be damaged.')) : ok(z))));
     let target;
     try {
@@ -301,7 +388,7 @@ class Library {
       if (!files.length) throw new Error('This .zip has no files in it.');
       if (files.some((f) => f.e.generalPurposeBitFlag & 1)) throw new Error('This .zip is password protected, so it cannot be unpacked here.');
       const total = files.reduce((s, f) => s + f.e.uncompressedSize, 0);
-      const disk = await fsp.statfs(this.root);
+      const disk = await fsp.statfs(await exists(this.abs(destRel)) ? this.abs(destRel) : this.root);
       if (total > disk.bavail * disk.bsize * 0.95) throw new Error('There is not enough free space to unpack this .zip.');
       // "Trip.zip" holding a single "Trip" folder should not become Trip/Trip.
       if (files.every((f) => f.parts.length > 1 && f.parts[0] === files[0].parts[0])) files.forEach((f) => f.parts.shift());
@@ -320,7 +407,8 @@ class Library {
         await pipeline(src, cap, fs.createWriteStream(out, { flags: 'wx' }));
         onProgress(++done, files.length);
       }
-      return { rel: this.rel(target), count: files.length };
+      this.fresh();
+      return { rel: under(destRel, target), count: files.length };
     } catch (err) {
       if (target) await fsp.rm(target, { recursive: true, force: true }); // only the folder made above
       throw err;

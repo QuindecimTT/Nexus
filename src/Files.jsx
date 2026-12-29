@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
-  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
+  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
 } from 'lucide-react';
-import { KIND, KindIcon, ago, bytes, call, full, thumb, useLoad, useNexus } from './lib.jsx';
+import { KIND, KindIcon, ago, bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
 import { Ask, Btn, Empty, MenuAt, Modal, Seg, Switch, useDrop } from './ui.jsx';
+import { SyncMark, stopSync } from './Sync.jsx';
 import { tabName } from './Tabs.jsx';
 
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
@@ -38,15 +39,17 @@ export function FileOptions() {
   </>;
 }
 
-function Branch({ rel, name, icon: I = Folder, depth, at, go, drop, start }) {
+function Branch({ rel, name, icon: I = Folder, depth, at, go, drop, start, aim, sync }) {
   const [open, setOpen] = useState(!!start);
   const [kids, setKids] = useState(null);
+  // Holding files over a closed folder opens it, the way Explorer does.
+  useEffect(() => { if (aim !== rel || open) return; const t = setTimeout(() => setOpen(true), 650); return () => clearTimeout(t); }, [aim, open]);
   const inside = at === rel || at.startsWith(rel + '/') || (rel === '' && !at.startsWith('@'));
   useEffect(() => { if (inside && at !== rel) setOpen(true); }, [at]);
-  useEffect(() => { if (open) call('list', rel).then((l) => setKids(l.filter((e) => e.dir && !e.hidden).sort((a, b) => byName(a.name, b.name))), () => setKids([])); }, [open, at]);
+  useEffect(() => { if (!open) return; let live = true; const load = () => call('list', rel).then((l) => live && setKids(l.filter((e) => e.dir && !e.hidden).sort((a, b) => byName(a.name, b.name))), () => live && setKids([])); load(); const off = nx.on('library', load); return () => { live = false; off(); }; }, [open, at]);
   return (
-    <li><div className="branch" aria-current={at === rel} style={{ paddingLeft: 6 + depth * 14 }} {...drop(rel)}><button className="twist" aria-label={(open ? 'Close ' : 'Open ') + name} aria-expanded={open} onClick={() => setOpen(!open)}>{(!kids || kids.length > 0) && <ChevronRight size={13} />}</button><button className="leaf" onClick={() => go(rel)}><I size={16} strokeWidth={1.7} /><span>{name}</span></button></div>
-      {open && kids?.length > 0 && <ul>{kids.map((k) => <Branch key={k.rel} rel={k.rel} name={k.name} depth={depth + 1} at={at} go={go} drop={drop} />)}</ul>}</li>
+    <li><div className={'branch' + (aim === rel ? ' target' : '') + (sync === 'on' ? ' synced' : '')} aria-current={at === rel} style={{ paddingLeft: 6 + depth * 14 }} {...drop(rel)}><button className="twist" aria-label={(open ? 'Close ' : 'Open ') + name} aria-expanded={open} onClick={() => setOpen(!open)}>{(!kids || kids.length > 0) && <ChevronRight size={13} />}</button><button className="leaf" onClick={() => go(rel)}><I size={16} strokeWidth={1.7} /><span>{name}</span></button>{(sync === 'on' || sync === 'lost') && <SyncMark size={11} lost={sync === 'lost'} />}</div>
+      {open && kids?.length > 0 && <ul>{kids.map((k) => <Branch key={k.rel} rel={k.rel} name={k.name} icon={k.sync === 'on' ? FolderSync : Folder} sync={k.sync} depth={depth + 1} at={at} go={go} drop={drop} aim={aim} />)}</ul>}</li>
   );
 }
 
@@ -77,7 +80,7 @@ function Preview({ item, count }) {
 }
 
 function Explorer({ route, home }) {
-  const { state, go: goTo, run, toast, confirm, openEntry, newDoc, flushers } = useNexus();
+  const nexus = useNexus(), { state, go: goTo, run, toast, confirm, openEntry, newDoc, syncFolder } = nexus;
   const rel = route.rel || '', pc = home === 'pc', opt = state.settings.files;
   const [items, reload] = useLoad(() => call('list', rel), [rel]);
   const [sel, setSel] = useState(new Set());
@@ -116,6 +119,7 @@ function Explorer({ route, home }) {
   if (items?.error) return <div className="page"><Empty icon={Folder} title="This folder cannot be opened" actions={<><Btn onClick={() => step(-1)}>Go back</Btn><Btn onClick={() => go('')}>{pc ? 'This PC' : 'Back to the library'}</Btn></>}>{items.error}</Empty></div>;
 
   const known = Array.isArray(items) ? items : [];
+  const link = pc ? null : state.links.filter((l) => rel === l.rel || rel.startsWith(l.rel + '/')).sort((a, b) => b.rel.length - a.rel.length)[0];
   const parts = rel ? rel.split('/') : [];
   const crumbs = parts.map((c, i) => [i === 0 && root ? root.name : c, parts.slice(0, i + 1).join('/')]);
   const picked = [...sel], one = sel.size === 1 ? known.find((x) => sel.has(x.rel)) : null;
@@ -126,7 +130,8 @@ function Explorer({ route, home }) {
     else { setSel(new Set([it.rel])); if (opt.singleClick) openEntry(it); }
     last.current = i;
   };
-  const trash = (rels) => { const locked = !rel && rels.some((r) => ['Documents', 'Gallery', 'Files'].includes(r)); confirm({ trash: !locked, title: rels.length > 1 ? `Delete ${rels.length} items?` : `Delete “${rels[0].split('/').pop()}”?`, text: locked ? 'This is one of the main library folders and everything in it will go too. You can restore it from the Recycle Bin.' : rel.startsWith('@') ? 'This is the real file on your computer. You can restore it from the Recycle Bin.' : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', rels); setSel(new Set()); toast('Moved to the Recycle Bin.'); reload(); }) }); };
+  const trash = (rels) => { const locked = !rel && rels.some((r) => ['Documents', 'Pictures', 'Files'].includes(r)); confirm({ trash: !locked, title: rels.length > 1 ? `Delete ${rels.length} items?` : `Delete “${rels[0].split('/').pop()}”?`, text: locked ? 'This is one of the main library folders and everything in it will go too. You can restore it from the Recycle Bin.' : rel.startsWith('@') ? 'This is the real file on your computer. You can restore it from the Recycle Bin.' : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', rels); setSel(new Set()); toast('Moved to the Recycle Bin.'); reload(); }) }); };
+  const add2 = (paths, dest) => run(async () => { toast('Copying…'); const n = await call('import', paths, dest || 'Files'), to = known.find((x) => x.rel === dest)?.name || (dest.startsWith('@') && !dest.includes('/') ? state.synced.find((s) => '@' + s.id === dest)?.name : (dest || 'Files').split('/').pop()); toast(`${n.length} ${n.length === 1 ? 'item' : 'items'} copied to ${to}.`); reload(); });
   const move = (rels, dest) => run(async () => { await call('move', rels, dest); setSel(new Set()); toast(`Moved to ${dest.startsWith('@') && !dest.includes('/') ? state.synced.find((s) => '@' + s.id === dest)?.name : dest.split('/').pop() || 'Library'}.`); reload(); });
   const rename = (it) => setAsk({ title: 'Rename', label: 'New name', value: it.name, onDone: (v) => run(async () => { await call('rename', it.rel, v); reload(); }) });
   const take = (rels, cut) => { clip.cut = cut; clip.rels = rels; redraw(); toast(`${rels.length} ${rels.length === 1 ? 'item' : 'items'} ${cut ? 'cut' : 'copied'}. Paste in any folder.`); };
@@ -136,7 +141,7 @@ function Explorer({ route, home }) {
   const mk = () => setAsk({ title: 'New folder', label: 'Folder name', value: 'New folder', ok: 'Create', onDone: (v) => run(async () => { await call('mkdir', rel, v); reload(); }) });
   const mkFile = () => setAsk({ title: 'New text file', label: 'File name', value: 'New file.txt', ok: 'Create', onDone: (v) => run(async () => { await call('newFile', rel, /\.\w+$/.test(v) ? v : v + '.txt'); reload(); }) });
   const pick = () => run(async () => { const p = await call('pickFiles'); if (p.length) add(p); });
-  const unzip = (it, dest) => run(async () => { const r = await call('unzipHere', it.rel, dest); toast('Unpacked.'); if (dest === 'Gallery') goTo({ page: 'gallery', album: r }); else reload(); });
+  const unzip = (it, dest) => run(async () => { const r = await call('unzipHere', it.rel, dest); toast('Unpacked.'); if (dest === 'Pictures') goTo({ page: 'gallery', album: r }); else reload(); });
   const ctx = (e, it) => {
     e.preventDefault(); e.stopPropagation();
     const many = it && sel.has(it.rel) && sel.size > 1 ? picked : null, these = many || (it ? [it.rel] : []);
@@ -146,8 +151,8 @@ function Explorer({ route, home }) {
     setMenu({ x: e.clientX, y: e.clientY, items: !it ? [['New folder', FolderPlus, mk], ['New text file', FilePlus2, mkFile], ['Add files', Upload, pick], ...pasteRow(rel), null, ['Refresh', RefreshCw, reload], ['Copy path', Link2, () => copyPath([rel])], ['Open terminal here', SquareTerminal, () => run(() => call('terminal', rel))], ['Open in Explorer', ExternalLink, () => run(() => call('openLibrary', rel))], null, ['Properties', Info, () => setProps(rel)]]
       : many ? [...edit, ['Compress to .zip', FileArchive, () => zip(many)], ['Copy paths', Link2, () => copyPath(many)], null, [`Delete ${many.length} items`, Trash2, () => trash(many), true]]
         : [['Open', FolderOpen, () => openEntry(it)], ...(it.dir ? [] : [['Open in its usual program', AppWindow, () => run(() => call('openFile', it.rel))], ['Open with…', ExternalLink, () => run(() => call('openWith', it.rel))]]),
-          ...(/\.zip$/i.test(it.name) ? [['Unpack to gallery', Images, () => unzip(it, 'Gallery')], ['Unpack here', PackageOpen, () => unzip(it, rel)]] : []),
-          ...(it.dir ? [['View as photo album', Images, () => goTo({ page: 'gallery', album: it.rel })]] : []), null, ...edit, ...(it.dir ? pasteRow(it.rel) : []), ['Rename', Pencil, () => rename(it)], ['Compress to .zip', FileArchive, () => zip([it.rel])], ['Copy path', Link2, () => copyPath([it.rel])], null,
+          ...(/\.zip$/i.test(it.name) ? [['Unpack to Pictures', Images, () => unzip(it, 'Pictures')], ['Unpack here', PackageOpen, () => unzip(it, rel)]] : []),
+          ...(it.dir ? [['View as photo album', Images, () => goTo({ page: 'gallery', album: it.rel })], ...(pc ? [] : it.sync === 'on' || it.sync === 'lost' ? [['Stop syncing', Unplug, () => stopSync(state.links.find((l) => l.rel === it.rel), nexus)]] : it.sync ? [] : [['Sync with Windows', FolderSync, () => syncFolder(it.rel)]])] : []), null, ...edit, ...(it.dir ? pasteRow(it.rel) : []), ['Rename', Pencil, () => rename(it)], ['Compress to .zip', FileArchive, () => zip([it.rel])], ['Copy path', Link2, () => copyPath([it.rel])], null,
           [state.pins.includes(it.rel) ? 'Unpin from home' : 'Pin to home', state.pins.includes(it.rel) ? PinOff : Pin, () => run(() => call('togglePin', it.rel))], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', it.rel))], ['Properties', Info, () => setProps(it.rel)], null, ['Delete', Trash2, () => trash([it.rel]), true]] });
   };
   const land = (i, extend) => { i = Math.max(0, Math.min(list.length - 1, i)); if (!list[i]) return; if (i >= limit) setLimit(i + 200); if (extend) setSel((s) => new Set([...s, list[i].rel])); else setSel(new Set([list[i].rel])); last.current = i; requestAnimationFrame(() => body.current?.querySelectorAll('.entry')[i]?.scrollIntoView({ block: 'nearest' })); };
@@ -175,21 +180,23 @@ function Explorer({ route, home }) {
   const address = () => run(async () => setTyping(await call('realPath', rel)));
   const travel = (e) => { e.preventDefault(); run(async () => { let to = await call('relOf', typing); if (to === null) { await call('syncFolders', [typing]); to = await call('relOf', typing); } setTyping(null); go(to); }); };
   const dropOn = (dest) => ({
-    onDragOver: (e) => { if (e.dataTransfer.types.includes('nexus/files')) { e.preventDefault(); e.stopPropagation(); setTarget(dest); } },
-    onDragLeave: () => setTarget(null),
-    onDrop: (e) => { const d = e.dataTransfer.getData('nexus/files'); if (!d) return; e.preventDefault(); e.stopPropagation(); setTarget(null); const r = JSON.parse(d).filter((x) => x !== dest && parentOf(x) !== dest); if (!r.length) return; if (e.ctrlKey) run(async () => { await call('copy', r, dest); reload(); }); else move(r, dest); },
+    onDragOver: (e) => { const t = e.dataTransfer.types; if (t.includes('nexus/files') || t.includes('Files')) { e.preventDefault(); if (t.includes('Files')) e.dataTransfer.dropEffect = 'copy'; if (target !== dest) setTarget(dest); } },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setTarget(null); },
+    onDrop: (e) => { const d = e.dataTransfer.getData('nexus/files'); setTarget(null); e.preventDefault();
+      if (!d) { e.nativeEvent.taken = true; const p = [...e.dataTransfer.files].map((f) => window.nexus.pathOf(f)).filter(Boolean); if (p.length) add2(p, dest); return; }
+      e.stopPropagation(); const r = JSON.parse(d).filter((x) => x !== dest && parentOf(x) !== dest); if (!r.length) return; if (e.ctrlKey) run(async () => { await call('copy', r, dest); reload(); }); else move(r, dest); },
   });
   const save = (p) => run(() => call('settings', { files: p }));
   const show = (it) => (opt.ext || it.dir ? it.name : it.name.replace(/\.[^.]+$/, '') || it.name);
   const big = ['large', 'medium', 'small'].includes(opt.view), pic = { large: 58, medium: 38, small: 24, tiles: 26, list: 18, details: 18 }[opt.view];
   const Entry = (it, i) => (
-    <div key={it.rel} role="button" tabIndex={-1} className={'entry' + (sel.has(it.rel) ? ' sel' : '') + (target === it.rel ? ' target' : '') + (it.hidden ? ' faint' : '') + (clip.cut && clip.rels.includes(it.rel) ? ' faint' : '')} draggable title={it.name}
+    <div key={it.rel} role="button" tabIndex={-1} className={'entry' + (sel.has(it.rel) ? ' sel' : '') + (target === it.rel ? ' target' : '') + (it.sync === 'on' ? ' synced' : '') + (it.hidden ? ' faint' : '') + (clip.cut && clip.rels.includes(it.rel) ? ' faint' : '')} draggable title={it.name}
       onDragStart={(e) => { const r = sel.has(it.rel) ? picked : [it.rel]; e.dataTransfer.setData('nexus/files', JSON.stringify(r)); e.dataTransfer.effectAllowed = 'copyMove'; }}
       {...(it.dir ? dropOn(it.rel) : {})} onClick={(e) => click(e, it, i)} onDoubleClick={() => !opt.singleClick && openEntry(it)} onContextMenu={(e) => ctx(e, it)}>
-      <span className={'pic k-' + it.kind}>{it.kind === 'image' && opt.thumbs ? <img src={thumb(it)} alt="" loading="lazy" draggable={false} /> : <KindIcon kind={it.kind} size={pic} />}</span>
+      <span className={'pic k-' + it.kind}>{it.kind === 'image' && opt.thumbs && !it.cloud ? <img src={thumb(it)} alt="" loading="lazy" draggable={false} /> : <KindIcon kind={it.kind} size={pic} />}{(it.sync === 'on' || it.sync === 'lost') && <SyncMark size={big ? 14 : 9} lost={it.sync === 'lost'} />}</span>
       <b>{show(it)}</b>
       {opt.view === 'details' ? <><small>{when(it.mtime)}</small><small>{typeName(it)}</small><small className="n">{it.dir ? '' : bytes(it.size)}</small></>
-        : opt.view !== 'list' && <small>{it.dir ? (it.count === undefined ? 'Folder' : `${it.count} ${it.count === 1 ? 'item' : 'items'}`) : opt.view === 'tiles' ? `${typeName(it)}, ${bytes(it.size)}` : bytes(it.size)}</small>}
+        : opt.view !== 'list' && <small>{it.sync === 'on' ? 'Live sync' : it.sync === 'lost' ? 'Not found' : it.dir ? (it.count === undefined ? 'Folder' : `${it.count} ${it.count === 1 ? 'item' : 'items'}`) : opt.view === 'tiles' ? `${typeName(it)}, ${bytes(it.size)}` : bytes(it.size)}</small>}
       {state.pins.includes(it.rel) && <Pin className="pinned" size={13} aria-label="Pinned" />}
     </div>
   );
@@ -206,14 +213,15 @@ function Explorer({ route, home }) {
         <Btn icon={FolderPlus} onClick={mk}>New folder</Btn><Btn icon={Upload} onClick={pick}>Add files</Btn><Btn icon={FolderInput} onClick={() => run(async () => { const p = await call('pickFolder'); if (p.length) add(p); })}>Add folder</Btn>
         <i className="sep" /><Btn icon={Scissors} kind="ghost" aria-label="Cut" title="Cut (Ctrl+X)" disabled={!sel.size} onClick={() => take(picked, true)} /><Btn icon={Copy} kind="ghost" aria-label="Copy" title="Copy (Ctrl+C)" disabled={!sel.size} onClick={() => take(picked, false)} /><Btn icon={ClipboardPaste} kind="ghost" aria-label="Paste" title="Paste (Ctrl+V)" disabled={!clip.rels.length} onClick={() => paste()} /><Btn icon={Pencil} kind="ghost" aria-label="Rename" title="Rename (F2)" disabled={!one} onClick={() => rename(one)} /><Btn icon={Trash2} kind="ghost" aria-label="Delete" title="Delete (Del)" disabled={!sel.size} onClick={() => trash(picked)} />
         <span className="grow" />
+        {link ? <button className="sync-chip" title={`One folder with ${link.path}. Click to stop.`} onClick={() => stopSync(link, nexus)}><SyncMark size={12} />Live sync</button> : !pc && rel && <Btn icon={FolderSync} kind="ghost" title="Keep this folder the same as one in Windows" onClick={() => syncFolder(rel)}>Sync with Windows</Btn>}
         <label className="select"><ArrowDownAZ size={16} aria-hidden /><select value={opt.sort} onChange={(e) => save({ sort: e.target.value })} aria-label="Sort by">{Object.entries(SORTS).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select></label>
         <label className="select"><select value={opt.view} onChange={(e) => save({ view: e.target.value })} aria-label="View">{Object.entries(VIEWS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
         <Btn icon={PanelLeft} kind="ghost" aria-label="Folder tree" title="Folder tree" aria-pressed={opt.tree} onClick={() => save({ tree: !opt.tree })} /><Btn icon={PanelRight} kind="ghost" aria-label="Preview pane" title="Preview pane" aria-pressed={opt.preview} onClick={() => save({ preview: !opt.preview })} />
         <span className="opts"><Btn icon={SlidersHorizontal} aria-expanded={options} onClick={() => setOptions(!options)}>Options</Btn>{options && <div className="opts-body"><FileOptions /></div>}</span>
       </div>
       <div className="ex-body">
-        {opt.tree && <aside className="tree" aria-label="Folder tree"><ul>{pc ? state.synced.map((s) => <Branch key={s.id} rel={'@' + s.id} name={s.name} icon={HardDrive} depth={0} at={rel} go={go} drop={dropOn} start={root?.id === s.id} />) : <Branch rel="" name="Library" icon={HardDriveUpload} depth={0} at={rel} go={go} drop={dropOn} start />}</ul></aside>}
-        <Pane {...{ add, ctx, setSel, body }} onMore={() => setLimit((l) => (l < list.length ? l + 300 : l))}>
+        {opt.tree && <aside className="tree" aria-label="Folder tree"><ul>{pc ? state.synced.map((s) => <Branch key={s.id} rel={'@' + s.id} name={s.name} icon={HardDrive} depth={0} at={rel} go={go} drop={dropOn} aim={target} start={root?.id === s.id} />) : <Branch rel="" name="Library" icon={HardDriveUpload} depth={0} at={rel} go={go} drop={dropOn} aim={target} start />}</ul></aside>}
+        <Pane {...{ add, ctx, setSel, body }} aim={target !== null} onMore={() => setLimit((l) => (l < list.length ? l + 300 : l))}>
           {opt.view === 'details' && list.length > 0 && <div className="cols">{[['name', 'Name'], ['modified', 'Date modified'], ['type', 'Type'], ['size', 'Size']].map(([k, t]) => <button key={k} aria-pressed={opt.sort === k} onClick={() => save(opt.sort === k ? { desc: !opt.desc } : { sort: k, desc: false })}>{t}{opt.sort === k && <ArrowUp size={12} style={{ rotate: opt.desc ? '180deg' : 'none' }} />}</button>)}</div>}
           {items && !list.length ? <Empty icon={find ? Search : HardDriveUpload} title={find ? 'Nothing matches' : 'This folder is empty'} actions={!find && <><Btn icon={Upload} onClick={pick}>Add files</Btn>{!pc && <Btn icon={FilePlus2} onClick={newDoc}>New document</Btn>}</>}>{find ? `No name in this folder contains “${find}”.` : 'Drag anything here from Explorer. It is copied, and your original stays where it was.'}</Empty>
             : groups.map(([name, part]) => { const from = n; n += part.length; const vis = part.slice(0, Math.max(0, limit - from)); return vis.length > 0 && <section key={name}>{name && <h3 className="grp-head">{name}<i>{part.length}</i></h3>}<div className={`entries ${big ? 'grid ' : ''}v-${opt.view}`}>{vis.map((it, i) => Entry(it, from + i))}</div></section>; })}
@@ -226,9 +234,9 @@ function Explorer({ route, home }) {
   );
 }
 
-function Pane({ add, ctx, setSel, body, onMore, children }) {
+function Pane({ add, ctx, setSel, body, aim, onMore, children }) {
   const [over, drop] = useDrop(add);
-  return <div className={'ex-pane' + (over ? ' dropping' : '')} ref={body} {...drop} onContextMenu={(e) => ctx(e)} onClick={(e) => { if (!e.target.closest('.entry,button')) setSel(new Set()); }} onScroll={(e) => { const t = e.currentTarget; if (t.scrollTop + t.clientHeight > t.scrollHeight - 700) onMore(); }}>{children}</div>;
+  return <div className={'ex-pane' + (over && !aim ? ' dropping' : '')} ref={body} {...drop} onContextMenu={(e) => ctx(e)} onClick={(e) => { if (!e.target.closest('.entry,button')) setSel(new Set()); }} onScroll={(e) => { const t = e.currentTarget; if (t.scrollTop + t.clientHeight > t.scrollHeight - 700) onMore(); }}>{children}</div>;
 }
 
 export default function Files({ route }) { return <Explorer route={route} home="files" />; }

@@ -27,23 +27,25 @@ export default function Freeze({ primary }) {
     if (!primary) return;
     let idle;
     const show = (v) => { typed.current = v; setPin(v); };
+    const enter = async (auto) => {
+      const code = typed.current, r = await call('unfreeze', code, auto);
+      if (r.more) return; // it was only a guess that the passcode ends here, so typing goes on
+      if (!auto || typed.current === code) show('');
+      if (r.ok) { window.__done = true; document.exitPointerLock(); }
+      setMood(r.ok ? 'open' : 'wrong'); if (r.until) setUntil(r.until);
+    };
     const key = async (e) => {
       e.preventDefault?.();
       if (mood === 'open' || Date.now() < until) return;
       clearTimeout(idle); idle = setTimeout(() => show(''), 8000);
-      if (/^\d$/.test(e.key) && typed.current.length < 12) { setMood(''); show(typed.current + e.key); }
+      if (/^\d$/.test(e.key) && typed.current.length < 12) { setMood(''); show(typed.current + e.key); if (state?.settings.freezeAuto && typed.current.length === info?.len) return enter(true); }
       if (e.key === 'Backspace') show(typed.current.slice(0, -1));
-      if (e.key === 'Enter' && typed.current) {
-        const r = await call('unfreeze', typed.current);
-        show('');
-        if (r.ok) { window.__done = true; document.exitPointerLock(); }
-        setMood(r.ok ? 'open' : 'wrong'); if (r.until) setUntil(r.until);
-      }
+      if (e.key === 'Enter' && typed.current) return enter(false);
     };
     addEventListener('keydown', key);
     const off = nx.on('key', (k) => key({ key: k }));
     return () => { off(); removeEventListener('keydown', key); clearTimeout(idle); };
-  }, [mood, until]);
+  }, [mood, until, state, info]);
   if (!state || !info) return <div className="frost" />;
   const { h, m, ap } = timeParts(now, state.settings.clock24);
   return (
@@ -54,7 +56,7 @@ export default function Freeze({ primary }) {
         {state.settings.freezeText && <p className="frost-text">{state.settings.freezeText}</p>}
         <div className={'pin' + (info.shot && !pin && !mood && !wait ? ' quiet' : '')}>
           <div className="dots" aria-label={`${pin.length} digits typed`}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} className={i < pin.length ? 'on' : ''} />)}</div>
-          <p role="status">{mood === 'open' ? 'Unfrozen' : wait ? `Too many tries. Wait ${wait} seconds.` : mood === 'wrong' ? 'That passcode is not right. Try again.' : 'Type your passcode, then press Enter'}</p>
+          <p role="status">{mood === 'open' ? 'Unfrozen' : wait ? `Too many tries. Wait ${wait} seconds.` : mood === 'wrong' ? 'That passcode is not right. Try again.' : state.settings.freezeAuto ? 'Type your passcode' : 'Type your passcode, then press Enter'}</p>
         </div>
       </div>}
     </div>

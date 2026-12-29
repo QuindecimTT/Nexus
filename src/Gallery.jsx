@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
+import { tabName } from './Tabs.jsx';
 import { Ask, Btn, Empty, MenuAt, useDrop } from './ui.jsx';
 
 export function Viewer({ items, start, numbered, onClose }) {
@@ -36,7 +37,7 @@ export function Viewer({ items, start, numbered, onClose }) {
 }
 
 export default function Gallery({ route }) {
-  const { go, run, toast, confirm } = useNexus();
+  const { state, go, run, toast, confirm } = useNexus();
   const inAlbum = route.album !== undefined;
   const [albums] = useLoad(() => call('albums'), []);
   const [album, reload] = useLoad(() => (inAlbum ? call('album', route.album) : Promise.resolve(null)), [route.album]);
@@ -48,7 +49,7 @@ export default function Gallery({ route }) {
   useEffect(() => { if (route.photo && album?.images) { const i = album.images.findIndex((x) => x.rel === route.photo); if (i >= 0) setOpen(i); } }, [route.photo, album?.rel]);
   const add = (paths) => run(async () => {
     toast(paths.some((p) => /\.zip$/i.test(p)) ? 'Unpacking…' : 'Adding photos…');
-    try { const rel = await call('importPhotos', paths, inAlbum ? route.album : null); toast('Added to your gallery.'); if (rel != null && !inAlbum) go({ page: 'gallery', album: rel }); else reload(); } finally { setProg(null); }
+    try { const rel = await call('importPhotos', paths, inAlbum ? route.album : null); toast('Added to your pictures.'); if (rel != null && !inAlbum) go({ page: 'gallery', album: rel }); else reload(); } finally { setProg(null); }
   });
   const [over, drop] = useDrop(add);
   const pick = () => run(async () => { const p = await call('pickFiles', 'photos'); if (p.length) add(p); });
@@ -68,10 +69,10 @@ export default function Gallery({ route }) {
     </>;
   } else {
     body = <>
-      <header className="page-head"><div><h1>Gallery</h1><p>Every folder in your library that has images in it shows up here.</p></div><div className="row">{addBtn}</div></header>
+      <header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'gallery'))}</h1><p>Every folder in your library that has images in it shows up here.</p></div><div className="row">{addBtn}</div></header>
       {albums?.length ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
         <span className={'stack c' + a.covers.length}>{a.covers.map((c) => <img key={c.rel} src={thumb(c)} alt="" loading="lazy" />)}</span><b>{a.name}</b><small>{a.count} {a.count === 1 ? 'image' : 'images'}{a.parent ? ` in ${a.parent}` : ''}</small></button>)}</div>
-        : albums && <Empty icon={Images} title="Your gallery is empty" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
+        : albums && <Empty icon={Images} title="No pictures yet" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
     </>;
   }
   return <div className={'page gallery' + (over ? ' dropping' : '')} {...drop}>{body}{progress}{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}</div>;

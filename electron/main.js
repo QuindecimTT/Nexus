@@ -12,8 +12,10 @@ const { Library, kindOf, extOf, safeName, uniquePath, docHtml } = require('./lib
 const { SearchIndex } = require('./search');
 const { Updater, PAGE } = require('./updates');
 const win32 = require('./win32');
+const icons = require('./icons');
 
 const TEST = !app.isPackaged && process.env.NEXUS_TEST_DIR;
+if (TEST) global.nexusTest = { win32 };
 app.setPath('userData', TEST ? path.join(TEST, 'data') : path.join(app.getPath('appData'), 'Nexus Dashboard'));
 app.setAppUserModelId('com.nexus.dashboard');
 const DIST = path.join(__dirname, '..', 'dist');
@@ -37,8 +39,11 @@ async function start() {
   store = new Store(dataDir('nexus.json'));
   fs.mkdirSync(dataDir('icons'), { recursive: true });
   fs.mkdirSync(dataDir('thumbs'), { recursive: true });
-  lib = new Library(TEST ? path.join(TEST, 'library') : path.join(app.getPath('home'), 'Nexus Library'));
+  const place = store.data.library || usualLibrary();
+  if (fs.existsSync(place)) galleryToPictures(place, store.data);
+  try { lib = new Library(place); } catch { libraryLost = place; lib = new Library(usualLibrary()); } // its drive is not connected right now
   lib.synced = store.data.synced;
+  lib.links = store.data.links;
   lib.discard = (p) => shell.trashItem(p);
   if (!store.data.settings.searchFolders) {
     const dirs = TEST ? [] : ['desktop', 'documents', 'downloads', 'pictures'].map((d) => { try { return app.getPath(d); } catch { return null; } });
@@ -53,22 +58,60 @@ async function start() {
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(['pointerLock', 'keyboardLock', 'fullscreen', 'clipboard-sanitized-write'].includes(perm)));
   Menu.setApplicationMenu(null);
 
-  const hidden = process.argv.includes('--sidebar') || store.data.settings.startIn === 'sidebar';
+  const hidden = process.argv.includes('--sidebar') || (store.data.settings.startIn === 'sidebar' && !process.argv.includes('--dashboard'));
+  loginItem();
   createMain(!hidden);
   createSidebar();
   if (hidden) showSidebar();
   createTray();
 
   registerKeys();
+  taskbar();
   colorIcons();
+  if (store.data.version < 3) betterIcons().finally(() => store.update((d) => { d.version = 3; }));
+  watchDesktop();
   setInterval(freezeWhenIdle, 15000);
   if (store.data.settings.updateOnStart && !TEST) setTimeout(() => updater.check(), 8000);
 
   watchLibrary();
   reindex();
   setInterval(reindex, 10 * 60 * 1000);
-  screen.on('display-metrics-changed', placeSidebar);
+  screen.on('display-metrics-changed', () => { placeSidebar(); if (full && mainWin.isVisible()) setFull(true); });
   screen.on('display-removed', placeSidebar);
+}
+
+const usualLibrary = () => (TEST ? path.join(TEST, 'library') : path.join(app.getPath('home'), 'Nexus Library'));
+let libraryLost = '';
+
+/** Before 1.3 the Pictures folder was called Gallery. Renames it once, along with everything that pointed at it. */
+function galleryToPictures(root, d) {
+  const from = path.join(root, 'Gallery'), to = path.join(root, 'Pictures');
+  if (fs.existsSync(from) && !fs.existsSync(to)) { try { fs.renameSync(from, to); } catch { return; } }
+  if (fs.existsSync(from)) return; // both exist, so this Gallery is a folder of the person's own
+  pointAtPictures(d, from, to);
+}
+function pointAtPictures(d, from, to) {
+  const rel = (r) => (typeof r === 'string' ? r.replace(/^Gallery(?=\/|$)/, 'Pictures') : r), abs = (p) => (p === from || p?.startsWith(from + path.sep) ? to + p.slice(from.length) : p);
+  d.pins = d.pins.map(rel);
+  d.recents = (d.recents || []).map((r) => (r.rel ? { ...r, rel: rel(r.rel) } : r));
+  for (const t of [...d.tabs, ...d.apps]) t.target = abs(t.target);
+}
+
+/** Tells Windows whether to start Nexus, and that it should then open as the sidebar. */
+function loginItem() {
+  const s = store.data.settings, item = { openAtLogin: s.launchAtLogin, args: [s.bootAs === 'sidebar' ? '--sidebar' : '--dashboard'] };
+  if (TEST) global.nexusTest.login = item;
+  else if (app.isPackaged && process.platform === 'win32') app.setLoginItemSettings(item);
+}
+
+/** Lets the Windows taskbar slide away while Nexus takes its place, and puts it back as it was afterwards. */
+function taskbar(leaving) {
+  if (!win32) return;
+  const want = store.data.settings.hideTaskbar && !leaving, was = store.data.taskbarWas;
+  try {
+    if (want) { const now = win32.taskbar(); if (was === null) store.update((d) => { d.taskbarWas = now; }); if (!(now & 1)) win32.taskbar(now | 1); }
+    else if (was !== null) { win32.taskbar(was); store.update((d) => { d.taskbarWas = null; }); }
+  } catch (e) { console.error('The taskbar did not listen', e.message); }
 }
 
 const KEY_ACTIONS = {
@@ -96,7 +139,7 @@ function freezeWhenIdle() {
 
 app.on('second-instance', () => { if (!freeze.on && mainWin) showMain(); });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store?.timer) store.flush(); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
 app.on('before-quit', (e) => { if (freeze.on && !freeze.sessionEnding) e.preventDefault(); else quitting = true; });
 
 const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false };
@@ -133,7 +176,19 @@ function createMain(show) {
     send(mainWin, 'flush');
     setTimeout(done, 2500);
   });
+  mainWin.on('focus', () => { if (desktop() && !raised) win32?.bottom(mainWin); if (desktop() && barWin?.isVisible()) barWin.hide(); });
+  mainWin.on('blur', () => setTimeout(behind, 120));
   mainWin.on('closed', () => { quitting = true; app.quit(); });
+}
+
+// Used as the desktop, the dashboard stays behind every other window, and the sidebar appears while something else is in use.
+let raised = false, dialogs = 0;
+const desktop = () => store.data.settings.desktopMode;
+function behind() {
+  if (!desktop() || freeze.on || dialogs || quitting || mainWin.isDestroyed() || !mainWin.isVisible() || BrowserWindow.getFocusedWindow() === mainWin) return;
+  raised = false;
+  win32?.bottom(mainWin);
+  if (!barWin.isVisible()) showSidebar();
 }
 
 // Windows shrinks a native fullscreen window by a pixel whenever it loses focus, which made the
@@ -142,7 +197,7 @@ let full = false, windowed = null;
 function setFull(on) {
   if (on) {
     if (!full) windowed = mainWin.getBounds();
-    const { bounds } = screen.getDisplayMatching(mainWin.getBounds());
+    const at = screen.getDisplayMatching(mainWin.getBounds()), bounds = desktop() ? at.workArea : at.bounds;
     full = true;
     mainWin.setResizable(false);
     mainWin.setMovable(false);
@@ -159,7 +214,9 @@ function setFull(on) {
 function showMain(route) {
   barWin?.hide();
   if (full) setFull(true); // the screen may have changed size since
+  raised = true;
   mainWin.show();
+  if (win32) mainWin.moveTop();
   mainWin.focus();
   if (route) send(mainWin, 'route', route);
   send(mainWin, 'shown');
@@ -196,12 +253,14 @@ function placeSidebar() {
 
 /** Keep the bar above whatever else is open, including windows that are themselves always on top. */
 function raiseSidebar() {
+  if (freeze.on) return; // the freeze screen has to stay above it
   const top = store.data.settings.sidebarOnTop;
   if (barWin.isAlwaysOnTop() !== top) barWin.setAlwaysOnTop(top, 'screen-saver');
   if (top && barWin.isVisible()) { if (win32) win32.topmost(barWin); else barWin.moveTop(); }
 }
 
 function pollBar() {
+  if (freeze.on) return;
   if (++pollBar.n % 16 === 0) raiseSidebar();
   const c = screen.getCursorScreenPoint(), b = barWin.getBounds();
   const w = ((barHover && store.data.settings.sidebarHover) || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
@@ -223,7 +282,7 @@ function showSidebar() {
   barWin.showInactive();
   placeSidebar();
   send(barWin, 'shown');
-  mainWin.hide();
+  if (!desktop()) mainWin.hide(); else { raised = false; win32?.bottom(mainWin); }
 }
 
 // ───────────────────────── tray
@@ -247,7 +306,6 @@ function createTray() {
 // ───────────────────────── freeze
 // Lives only in this object. Closing or restarting Nexus always starts unfrozen.
 
-if (TEST) global.nexusTest = { win32 };
 const freeze = { on: false, wins: [], fails: 0, until: 0, sessionEnding: false };
 const FREEZE_KEYS = ['Escape', 'Alt+Tab', 'Alt+Shift+Tab', 'Alt+F4', 'Alt+Escape', 'Alt+Space', 'Control+Escape', 'Control+Shift+Escape',
   'Super+D', 'Super+E', 'Super+M', 'Super+R', 'Super+S', 'Super+Tab', 'Super+X', 'Super+I', 'F11', 'PrintScreen'];
@@ -266,7 +324,7 @@ function requestFreeze() {
 async function startFreeze() {
   if (freeze.on) return;
   freeze.on = true;
-  freeze.fails = 0; freeze.until = 0;
+  freeze.fails = 0; freeze.until = 0; freeze.guesses = 0;
   freeze.back = barWin.isVisible() ? 'bar' : 'main';
   freeze.shots = {};
   if (store.data.settings.freezeStyle === 'desktop') {
@@ -309,7 +367,7 @@ function coverScreens() {
     w.webContents.on('before-input-event', (e, k) => { if (!/^([0-9]|Backspace|Enter)$/.test(k.key) || k.control || k.alt || k.meta) e.preventDefault(); });
     w.webContents.on('render-process-gone', () => { if (freeze.on) setTimeout(coverScreens, 300); });
     w.loadURL(page('freeze') + (main ? '&primary=1' : ''));
-    w.once('ready-to-show', () => { if (!freeze.on) return; w.setBounds(d.bounds); if (main) { w.show(); w.focus(); lockInput(w); } else w.showInactive(); w.setBounds(d.bounds); onTop(w); });
+    w.once('ready-to-show', () => { if (!freeze.on) return; w.setBounds(d.bounds); if (main) { w.show(); w.focus(); lockInput(w); barWin.hide(); } else w.showInactive(); w.setBounds(d.bounds); onTop(w); });
     return w;
   });
   for (const w of old) { w.__retired = true; if (!w.isDestroyed()) w.destroy(); }
@@ -342,7 +400,7 @@ function endFreeze() {
   for (const w of freeze.wins) if (!w.isDestroyed()) w.destroy();
   freeze.wins = []; freeze.shots = {};
   if (freeze.cursor) { const at = freeze.cursor; setTimeout(() => win32.moveCursor(at), 60); freeze.cursor = null; }
-  if (freeze.back === 'main' && mainWin.isVisible()) mainWin.focus();
+  if (freeze.back === 'bar') showSidebar(); else if (mainWin.isVisible()) mainWin.focus();
 }
 
 app.whenReady().then(() => {
@@ -414,16 +472,25 @@ function watchView(rel) {
   try { viewWatch = fs.watch(lib.abs(rel), () => { clearTimeout(t); t = setTimeout(() => broadcast('library'), 250); }).on('error', () => {}); } catch {}
 }
 
-let watchTimer, indexTimer;
-function libraryChanged() {
+let watchTimer, indexTimer, watchers = [];
+function libraryChanged(wait = 2500) {
+  lib.fresh();
   clearTimeout(watchTimer);
   watchTimer = setTimeout(() => broadcast('library'), 250);
   clearTimeout(indexTimer);
-  indexTimer = setTimeout(reindex, 2500);
+  indexTimer = setTimeout(reindex, wait);
 }
 function watchLibrary() {
-  try { fs.watch(lib.root, { recursive: true }, (_e, name) => { if (!/\.saving$/.test(name || '')) libraryChanged(); }).on('error', () => {}); } catch {}
+  unwatchLibrary();
+  const watch = (dir, wait) => { try { watchers.push(fs.watch(dir, { recursive: true }, (_e, name) => { if (!/\.saving$/.test(name || '')) libraryChanged(wait); }).on('error', () => {})); } catch {} };
+  watch(lib.root, 2500);
+  for (const l of lib.links) watch(l.path, 15000); // other programs write here too, so search catches up less eagerly
 }
+function unwatchLibrary() { watchers.forEach((w) => w.close()); watchers = []; }
+
+/** The desktop folders of Windows: the person's own and the shared one. */
+const desktopDirs = () => (TEST ? [path.join(TEST, 'desktop')] : [app.getPath('desktop'), process.platform === 'win32' && path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Desktop')]).filter((d) => d && fs.existsSync(d));
+function watchDesktop() { let t; for (const d of desktopDirs()) { try { fs.watch(d, () => { clearTimeout(t); t = setTimeout(() => broadcast('desktop'), 400); }).on('error', () => {}); } catch {} } }
 function startMenus() {
   if (TEST) return [path.join(TEST, 'programs')];
   if (process.platform !== 'win32') return [];
@@ -434,6 +501,7 @@ function reindex() {
     { root: lib.root, source: 'library' },
     ...startMenus().map((root) => ({ root, source: 'programs' })),
     ...store.data.settings.searchFolders.map((root) => ({ root, source: 'computer' })),
+    ...store.data.links.map((l) => ({ root: l.path, source: 'computer' })),
     ...store.data.synced.map((s) => ({ root: s.path, source: 'computer' })),
   ], { content: store.data.settings.searchContent }).then((done) => done && broadcast('indexed', index.entries.length)).catch(console.error);
 }
@@ -442,18 +510,56 @@ function reindex() {
 
 const isUrl = (t) => /^[a-z][a-z0-9+.-]+:\/\//i.test(t) && !/^file:/i.test(t);
 
-async function autoIcon(target) {
+/** An icon taken out of a file, as a picture Electron can save. */
+const toImage = (p) => (!p ? null : p.png ? nativeImage.createFromBuffer(p.png) : nativeImage.createFromBitmap(p.bgra, { width: p.w, height: p.h }));
+
+async function findIcon(target) {
   if (isUrl(target)) return null;
-  let src = target;
-  if (process.platform === 'win32' && /\.lnk$/i.test(target)) { try { src = shell.readShortcutLink(target).target || target; } catch {} }
-  let img;
+  let src = target, img = null;
+  if (process.platform === 'win32' && /\.lnk$/i.test(target)) {
+    try {
+      const l = shell.readShortcutLink(target); src = l.target || target;
+      if (/\.(ico|png)$/i.test(l.icon || '')) img = toImage(await icons.readPicture(l.icon));
+      else if (l.icon && /\.(exe|dll)$/i.test(l.icon)) img = toImage(await icons.fromExe(l.icon, l.iconIndex));
+    } catch {}
+  }
+  if ((!img || img.isEmpty()) && /\.exe$/i.test(src) && fs.existsSync(src)) { try { img = toImage(await icons.iconFor(src)); } catch {} }
+  if (img && !img.isEmpty()) return img;
   if (!fs.existsSync(src)) src = target;
   if (/\.(exe)$/i.test(src)) { try { img = await nativeImage.createThumbnailFromPath(src, { width: 256, height: 256 }); } catch {} }
   if (!img || img.isEmpty()) { try { img = await app.getFileIcon(src, { size: 'large' }); } catch {} }
   if (!img || img.isEmpty()) return null;
+  return img;
+}
+
+async function autoIcon(target) {
+  const img = await findIcon(target);
+  if (!img) return null;
   const name = `auto-${id()}.png`;
   await fsp.writeFile(dataDir('icons', name), img.toPNG());
   return name;
+}
+
+/** The icon of something that is only shown, such as an open window. Found once and then remembered. */
+const shownIcons = new Map();
+function shownIcon(target, stamp = 0) {
+  const key = crypto.createHash('sha1').update(target.toLowerCase() + stamp).digest('hex').slice(0, 20), name = `seen-${key}.png`;
+  if (!shownIcons.has(key)) shownIcons.set(key, (async () => {
+    if (fs.existsSync(dataDir('icons', name))) return name;
+    const img = await findIcon(target).catch(() => null);
+    if (!img) return null;
+    await fsp.writeFile(dataDir('icons', name), img.toPNG());
+    return name;
+  })());
+  return shownIcons.get(key);
+}
+
+/** Icons added before 1.3 get the sharper picture that newer ones do. */
+async function betterIcons() {
+  for (const a of store.data.apps.filter((x) => !x.icon && /\.(exe|lnk)$/i.test(x.target))) {
+    const auto = await autoIcon(a.target).catch(() => null);
+    if (auto) store.update(() => { a.auto = auto; a.color = iconColor(auto); });
+  }
 }
 
 /** The strongest color in an icon, so its glow can match. */
@@ -530,9 +636,34 @@ function repoint(from, to) {
   });
 }
 
+/** Keep tabs and icons that open something in the library working after it moved. */
+function repath(from, to) {
+  const fix = (p) => (p === from || p?.startsWith(from + path.sep) ? to + p.slice(from.length) : p);
+  store.update((d) => { for (const t of [...d.tabs, ...d.apps]) t.target = fix(t.target); });
+}
+
+/** The Windows folder that belongs with a library folder: the one of the same name, or a new one in the home folder. */
+function windowsTwin(rel) {
+  const name = path.posix.basename(rel), key = name.toLowerCase();
+  if (TEST) return path.join(TEST, 'windows', name);
+  if (['documents', 'pictures', 'music', 'videos', 'downloads', 'desktop'].includes(key)) { try { return app.getPath(key); } catch {} }
+  return path.join(app.getPath('home'), name);
+}
+
+/** Where a library would go if this folder is chosen: in it when it is empty or already a library, otherwise in a folder of its own. */
+async function libraryPlace(dir) {
+  const items = async (d) => (await fsp.readdir(d).catch(() => [])).filter((n) => !/^desktop\.ini$/i.test(n));
+  const isLibrary = async (d) => { const l = await items(d); return l.includes('Files') && l.includes('Documents') && (l.includes('Pictures') || l.includes('Gallery')); };
+  let to = path.resolve(dir);
+  if (to !== lib.root && (await items(to)).length && !(await isLibrary(to))) to = path.join(to, 'Nexus Library');
+  return { to, same: to === lib.root, library: to !== lib.root && await isLibrary(to) };
+}
+
+const saveDialog = (opts) => { dialogs++; return dialog.showSaveDialog(mainWin, opts).finally(() => setTimeout(() => dialogs--, 300)); };
 async function pick(opts) {
   const win = BrowserWindow.getFocusedWindow() || mainWin;
-  const r = await dialog.showOpenDialog(win, opts);
+  dialogs++;
+  const r = await dialog.showOpenDialog(win, opts).finally(() => setTimeout(() => dialogs--, 300));
   return r.canceled ? [] : r.filePaths;
 }
 
@@ -552,7 +683,7 @@ const api = {
   state: () => store.view(),
   atPage: (p) => { tabNow = String(p); send(barWin, 'page', tabNow); },
   peek: async (rel) => { const f = await fsp.open(lib.abs(rel)); try { const b = Buffer.alloc(6000); const { bytesRead } = await f.read(b, 0, 6000, 0); const t = b.subarray(0, bytesRead); return t.includes(0) ? null : t.toString('utf8'); } finally { await f.close(); } },
-  info: () => ({ page: tabNow, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
+  info: () => ({ page: tabNow, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, libraryLost, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
   system: async () => {
     const d = await fsp.statfs(lib.root);
     return { cpu: cpuLoad(), mem: 1 - os.freemem() / os.totalmem(), memTotal: os.totalmem(), disk: 1 - d.bavail / d.blocks, diskFree: d.bavail * d.bsize, up: os.uptime() };
@@ -578,7 +709,9 @@ const api = {
     }
     store.update((d) => { d.settings = { ...d.settings, ...clean }; });
     const now = store.data.settings, has = (...ks) => ks.some((k) => k in clean);
-    if (has('launchAtLogin') && app.isPackaged) app.setLoginItemSettings({ openAtLogin: now.launchAtLogin });
+    if (has('launchAtLogin', 'bootAs')) loginItem();
+    if (has('hideTaskbar')) taskbar();
+    if (has('desktopMode')) { raised = true; if (full) setFull(true); }
     if (has('sidebarSide', 'sidebarOnTop', 'sidebarDisplay')) placeSidebar();
     if (has('textSize')) mainWin.webContents.setZoomFactor(now.textSize);
     if (has('searchContent')) reindex();
@@ -599,12 +732,12 @@ const api = {
     const cache = (await Promise.all((await fsp.readdir(dataDir('thumbs'))).map((n) => fsp.stat(dataDir('thumbs', n)).then((x) => x.size, () => 0)))).reduce((a, b) => a + b, 0);
     return { kinds, cache };
   },
-  clearCache: async () => { for (const n of await fsp.readdir(dataDir('thumbs'))) await fsp.rm(dataDir('thumbs', n), { force: true }); },
+  clearCache: async () => { shownIcons.clear(); for (const n of await fsp.readdir(dataDir('icons'))) if (n.startsWith('seen-')) await fsp.rm(dataDir('icons', n), { force: true }); for (const n of await fsp.readdir(dataDir('thumbs'))) await fsp.rm(dataDir('thumbs', n), { force: true }); },
   backup: async () => {
-    const { pin, recents, ...rest } = store.data;
+    const { pin, recents, library, taskbarWas, ...rest } = store.data;
     const icons = {};
     for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), rest.settings.wallpaper].filter(Boolean))) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => '');
-    const file = TEST ? path.join(TEST, 'backup.json') : (await dialog.showSaveDialog(mainWin, { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
+    const file = TEST ? path.join(TEST, 'backup.json') : (await saveDialog( { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
     if (!file) return null;
     await fsp.writeFile(file, JSON.stringify({ nexusBackup: 1, ...rest, icons }));
     return file;
@@ -616,12 +749,13 @@ const api = {
     if (b?.nexusBackup !== 1) throw new Error('That is not a Nexus backup.');
     for (const [n, data] of Object.entries(b.icons || {})) if (/^(auto|own)-[a-f0-9]+\.\w+$/.test(n) && data) await fsp.writeFile(dataDir('icons', n), Buffer.from(data, 'base64'));
     const list = (v) => (Array.isArray(v) ? v : []);
-    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'pins', 'tasks']) d[k] = list(b[k]); });
-    lib.synced = store.data.synced;
+    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'tasks']) d[k] = list(b[k]); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
+    lib.synced = store.data.synced; lib.links = store.data.links; lib.fresh();
+    watchLibrary(); loginItem(); taskbar();
     registerKeys(); placeSidebar(); reindex();
     return true;
   },
-  resetSettings: () => { store.update((d) => { d.settings = { ...structuredClone(DEFAULTS.settings), name: d.settings.name, searchFolders: d.settings.searchFolders }; }); registerKeys(); placeSidebar(); mainWin.webContents.setZoomFactor(1); },
+  resetSettings: () => { store.update((d) => { d.settings = { ...structuredClone(DEFAULTS.settings), name: d.settings.name, searchFolders: d.settings.searchFolders }; }); registerKeys(); loginItem(); taskbar(); placeSidebar(); mainWin.webContents.setZoomFactor(1); },
 
   // sidebar tabs
   saveTab: (t) => {
@@ -646,6 +780,83 @@ const api = {
     const [dir] = await pick({ properties: ['openDirectory'], title: 'Choose a folder to include in search' });
     if (dir) { store.update((d) => { d.settings.searchFolders = [...new Set([...d.settings.searchFolders, dir])]; }); reindex(); }
   },
+  // where the library lives, and which of its folders are on live sync
+  pickLibrary: async () => { const [dir] = TEST ? [global.nexusTest.pick] : await pick({ properties: ['openDirectory', 'createDirectory'], title: 'Choose where the Nexus library lives' }); return dir ? libraryPlace(dir) : null; },
+  usualLibrary: () => libraryPlace(usualLibrary()),
+  setLibrary: async (to, move) => {
+    const old = lib.root, target = path.resolve(to);
+    if (target === old) return;
+    if (lib.isProtected(target)) throw new Error('Windows needs that folder. Choose another one.');
+    if (target.startsWith(old + path.sep)) throw new Error('Choose a folder outside the current library.');
+    if (lib.links.some((l) => (target + path.sep).startsWith(path.resolve(l.path) + path.sep))) throw new Error('That is inside a folder on live sync. Choose another place.');
+    await fsp.mkdir(target, { recursive: true });
+    try { const probe = path.join(target, `.nexus-${id()}`); await fsp.writeFile(probe, ''); await fsp.rm(probe); } catch { throw new Error('Nexus is not allowed to save in that folder. Choose another one.'); }
+    unwatchLibrary(); watchView(''); // Windows will not move a folder that is being watched
+    try {
+      if (move) await lib.relocate(target);
+      else {
+        galleryToPictures(target, { pins: [], recents: [], tabs: [], apps: [] });
+        const next = new Library(target); next.synced = lib.synced; next.links = lib.links; next.discard = lib.discard;
+        for (const l of lib.links) await fsp.mkdir(path.join(target, l.rel), { recursive: true });
+        lib = next;
+      }
+      libraryLost = '';
+      store.update((d) => { d.library = target === usualLibrary() ? '' : target; });
+      if (move) repath(old, target);
+    } finally { watchLibrary(); libraryChanged(200); }
+  },
+  syncPlan: async (rel) => { const to = windowsTwin(rel); return { to, exists: fs.existsSync(to), count: (await fsp.readdir(lib.abs(rel))).length, library: lib.root }; },
+  pickSync: async () => (await pick({ properties: ['openDirectory', 'createDirectory'], title: 'Choose the Windows folder to sync with' }))[0] || null,
+  syncOn: async (rel, target) => {
+    const to = path.resolve(target);
+    if (process.platform === 'win32' && /^[a-z]:\\(windows|program files|programdata)/i.test(to)) throw new Error('Windows needs that folder. Choose another one.');
+    await fsp.mkdir(to, { recursive: true });
+    unwatchLibrary(); watchView('');
+    try { const moved = await lib.sync(rel, to); store.update((d) => { d.links = lib.links; }); store.flush(); return moved; } finally { watchLibrary(); libraryChanged(200); }
+  },
+  syncOff: (rel) => { lib.links = lib.links.filter((l) => l.rel !== rel); store.update((d) => { d.links = lib.links; }); fs.mkdirSync(path.join(lib.root, rel), { recursive: true }); watchLibrary(); libraryChanged(200); },
+
+  // standing in for the Windows desktop and taskbar
+  windows: async () => {
+    const list = win32 ? win32.windows() : TEST ? global.nexusTest.windows || [] : [];
+    return Promise.all(list.map(async (w) => { const mine = w.exe && store.data.apps.find((a) => a.target.toLowerCase() === w.exe.toLowerCase()); return { ...w, icon: mine?.icon || mine?.auto || (w.exe ? await shownIcon(w.exe) : null), color: mine?.color || null, app: mine?.id || null, name: w.exe ? path.win32.parse(w.exe).name : '' }; }));
+  },
+  windowDo: (wid, what) => { if (!['activate', 'minimize', 'close'].includes(what)) throw new Error('Not allowed.'); if (TEST) global.nexusTest.did = [wid, what]; if (!win32) return; if (what === 'activate' && !desktop() && mainWin.isVisible()) showSidebar(); win32[what](wid); },
+  media: (what) => { const vk = { play: 0xb3, next: 0xb0, prev: 0xb1, mute: 0xad, down: 0xae, up: 0xaf }[what]; if (!vk) throw new Error('Not allowed.'); if (TEST) global.nexusTest.media = what; win32?.tap(vk); },
+  desktop: async () => {
+    const all = await Promise.all(desktopDirs().map(async (dir) => Promise.all((await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => !/^(desktop\.ini|thumbs\.db|\..*|~\$.*)$/i.test(d.name)).slice(0, 200).map(async (d) => {
+      const p = path.join(dir, d.name), st = await fsp.stat(p).catch(() => null); if (!st) return null;
+      const link = /\.(lnk|url|exe|appref-ms)$/i.test(d.name), folder = st.isDirectory();
+      return { name: link ? path.parse(d.name).name : d.name, path: p, kind: folder ? 'folder' : link ? 'app' : kindOf(d.name), mtime: st.mtimeMs, icon: link ? await shownIcon(p, st.mtimeMs) : null };
+    }))));
+    return all.flat().filter(Boolean).sort((a, b) => (b.kind === 'folder') - (a.kind === 'folder') || (b.kind === 'app') - (a.kind === 'app') || a.name.localeCompare(b.name, undefined, { numeric: true }));
+  },
+  openDesktop: () => shell.openPath(desktopDirs()[0]).then(() => {}),
+  /** Put every program shortcut of the desktop on the Programs page, once each. */
+  adoptDesktop: async () => {
+    const known = new Set(store.data.apps.map((a) => a.target.toLowerCase())), items = (await api.desktop()).filter((d) => d.kind === 'app' && !known.has(d.path.toLowerCase()) && !store.data.apps.some((a) => a.name.toLowerCase() === d.name.toLowerCase()));
+    for (const d of items) await api.saveApp({ name: d.name, target: d.path });
+    return items.length;
+  },
+  bin: () => (win32 ? win32.bin() : null),
+  emptyBin: () => win32?.emptyBin(),
+  power: (what) => {
+    const sys = (exe) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', exe), go = (exe, ...a) => spawn(sys(exe), a, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+    const does = { lock: () => go('rundll32.exe', 'user32.dll,LockWorkStation'), sleep: () => win32.sleep(), signout: () => go('shutdown.exe', '/l'), restart: () => go('shutdown.exe', '/r', '/t', '0'), off: () => go('shutdown.exe', '/s', '/t', '0') };
+    if (!Object.hasOwn(does, what)) throw new Error('Not allowed.');
+    if (TEST) { global.nexusTest.power = what; return; }
+    if (!win32) throw new Error('This only works on Windows.');
+    send(mainWin, 'flush'); store.flush();
+    setTimeout(does[what], 500); // time for an open document to be saved
+  },
+  windowsTool: (what) => {
+    const tools = { settings: () => shell.openExternal('ms-settings:'), taskmgr: () => shell.openPath(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'Taskmgr.exe')), explorer: () => shell.openPath(app.getPath('home')), bin: () => spawn('explorer.exe', ['shell:RecycleBinFolder'], { detached: true, stdio: 'ignore' }).unref(), start: () => win32.tap(0x5b) };
+    if (!Object.hasOwn(tools, what)) throw new Error('Not allowed.');
+    if (TEST) { global.nexusTest.tool = what; return; }
+    if (process.platform === 'win32') return Promise.resolve(tools[what]()).then(() => {});
+  },
+  note: (text) => store.update((d) => { d.note = String(text).slice(0, 20000); }),
+
   // folders of this computer
   places: async () => {
     const known = ['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'].map((k) => { try { return { name: k[0].toUpperCase() + k.slice(1), path: app.getPath(k) }; } catch { return null; } });
@@ -698,18 +909,21 @@ const api = {
     if (!/^\d{4,12}$/.test(pin)) throw new Error('Use 4 to 12 digits.');
     if (store.data.pin && !pinOk(current)) throw new Error('The current passcode is not right.');
     const salt = crypto.randomBytes(16).toString('hex');
-    store.update((d) => { d.pin = { salt, hash: hashPin(pin, salt) }; });
+    store.update((d) => { d.pin = { salt, hash: hashPin(pin, salt), len: pin.length }; });
     store.flush();
   },
   freeze: () => requestFreeze(),
   freezeInfo: (_ev) => {
     const w = BrowserWindow.fromWebContents(_ev.sender);
-    return { shot: freeze.shots?.[w?.__display] || null, until: freeze.until };
+    return { shot: freeze.shots?.[w?.__display] || null, until: freeze.until, len: store.data.pin?.len || 4 };
   },
-  unfreeze: (pin) => {
+  /** `auto` means the page sent it by itself. With a passcode whose length is not known yet that may be too early, which is forgiven a few times. */
+  unfreeze: (pin, auto) => {
     if (!freeze.on) return { ok: true };
     if (Date.now() < freeze.until) return { ok: false, until: freeze.until };
-    if (pinOk(pin)) { setTimeout(endFreeze, 450); return { ok: true }; }
+    if (auto && !store.data.pin.len && freeze.guesses >= 3) return { ok: false, more: true, until: freeze.until };
+    if (pinOk(pin)) { if (!store.data.pin.len) store.update((d) => { d.pin.len = String(pin).length; }); setTimeout(endFreeze, 450); return { ok: true }; }
+    if (auto && !store.data.pin.len) { freeze.guesses++; return { ok: false, more: true, until: freeze.until }; }
     if (++freeze.fails % 5 === 0) freeze.until = Date.now() + 30000;
     return { ok: false, until: freeze.until };
   },
@@ -750,8 +964,9 @@ const api = {
   rename: async (rel, name) => { const to = await lib.rename(rel, name); repoint(rel, to); return to; },
   move: async (rels, dest) => { for (const r of rels) repoint(r, await lib.move(r, dest)); },
   trash: async (rels) => {
-    const all = rels.map((r) => lib.guard(lib.abs(r)));
+    const all = rels.map((r) => lib.own(r));
     for (const p of all) await shell.trashItem(p);
+    lib.fresh();
     const gone = (x) => x && rels.some((r) => x === r || x.startsWith(r + '/'));
     store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.recents = d.recents.filter((x) => !gone(x.rel)); });
   },
@@ -762,7 +977,7 @@ const api = {
   remember: (rel, kind) => remember({ rel, name: path.posix.basename(rel), kind }),
   relOf: (abs) => lib.rel(abs),
   togglePin: (rel) => store.update((d) => { d.pins = d.pins.includes(rel) ? d.pins.filter((x) => x !== rel) : [rel, ...d.pins]; }),
-  pinned: async () => (await Promise.all(store.data.pins.map((r) => lib.entry(lib.abs(r)).catch(() => null)))).filter(Boolean),
+  pinned: async () => (await Promise.all(store.data.pins.map((r) => lib.entry(lib.abs(r), r).catch(() => null)))).filter(Boolean),
   pickFiles: (kind) => pick({ properties: ['openFile', 'multiSelections'], filters: kind === 'photos' ? [{ name: 'Images and .zip', extensions: ['zip', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'jfif'] }] : [] }),
   pickFolder: () => pick({ properties: ['openDirectory', 'multiSelections'] }),
   import: (paths, dest) => lib.importPaths(paths, dest),
@@ -770,16 +985,16 @@ const api = {
   // gallery
   albums: () => lib.albums(),
   album: (rel) => lib.album(rel, store.data.settings.numbering),
-  latestPhotos: async (n) => (await lib.walk()).filter((f) => f.kind === 'image').sort((a, b) => b.mtime - a.mtime).slice(0, n),
+  latestPhotos: async (n) => (await lib.walk()).filter((f) => f.kind === 'image' && !f.cloud).sort((a, b) => b.mtime - a.mtime).slice(0, n),
   importPhotos: async (paths, dest) => {
     const zips = paths.filter((p) => /\.zip$/i.test(p)), rest = paths.filter((p) => !/\.zip$/i.test(p));
     let last = null;
     for (const z of zips) {
-      const r = await lib.unzip(z, 'Gallery', (n, of) => { if (n % 10 === 0 || n === of) broadcast('unzip', { name: path.basename(z), n, of }); });
+      const r = await lib.unzip(z, 'Pictures', (n, of) => { if (n % 10 === 0 || n === of) broadcast('unzip', { name: path.basename(z), n, of }); });
       last = r.rel;
       if (store.data.settings.keepZips && !lib.contains(z)) await lib.importPaths([z], 'Files/Zip archives');
     }
-    if (rest.length) { await lib.importPaths(rest, dest || 'Gallery/Loose photos'); last ??= dest || 'Gallery/Loose photos'; }
+    if (rest.length) { await lib.importPaths(rest, dest || 'Pictures/Loose photos'); last ??= dest || 'Pictures/Loose photos'; }
     return last;
   },
   unzipHere: async (rel, dest) => (await lib.unzip(lib.abs(rel), dest, (n, of) => broadcast('unzip', { name: path.posix.basename(rel), n, of }))).rel,
@@ -792,7 +1007,7 @@ const api = {
   exportDoc: async (name, format, body) => {
     const label = { pdf: 'PDF', docx: 'Word document', md: 'Markdown', html: 'Web page', txt: 'Plain text' }[format];
     if (!label) throw new Error('Unknown format.');
-    const file = TEST ? path.join(TEST, `export.${format}`) : (await dialog.showSaveDialog(mainWin, { defaultPath: path.join(app.getPath('documents'), `${safeName(name)}.${format}`), filters: [{ name: label, extensions: [format] }] })).filePath;
+    const file = TEST ? path.join(TEST, `export.${format}`) : (await saveDialog( { defaultPath: path.join(app.getPath('documents'), `${safeName(name)}.${format}`), filters: [{ name: label, extensions: [format] }] })).filePath;
     if (!file) return null;
     let out = body;
     if (format === 'html') out = docHtml(name, body);

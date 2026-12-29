@@ -3,17 +3,17 @@ const fs = require('fs');
 const path = require('path');
 
 const DEFAULTS = {
-  version: 2,
+  version: 3,
   settings: {
     // general
-    name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false,
+    name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false, bootAs: 'sidebar', desktopMode: false, hideTaskbar: false,
     onClose: 'quit', afterLaunch: 'stay', confirmDelete: true,
     // look
     scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45,
     // home page
-    home: { system: true, tasks: true, calendar: true, spotlight: true, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
+    home: { layout: 'deck', launch: true, running: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
     // sidebar
-    sidebarSide: 'left', sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true,
+    sidebarSide: 'left', sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
     // search and web
     searchFolders: null, // null = "not chosen yet", main.js fills in the usual folders
     searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',
@@ -22,13 +22,17 @@ const DEFAULTS = {
     keepZips: true, tileSize: 190, numbering: 'auto', slideSeconds: 4,
     paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860,
     // freeze
-    freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0,
+    freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0, freezeAuto: false,
     // shortcuts and updates
     keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L' }, updateOnStart: false,
   },
   pin: null, // { salt, hash } of the freeze passcode
   apps: [], // `page` is the id of the custom tab an icon lives on, or empty for Programs
   tabs: [], // sidebar tabs: { id, type, name, glyph, icon, target, hidden }
+  links: [], // library folders on live sync with a real one: { rel, path }
+  library: '', // where the library is, or empty for the usual place
+  taskbarWas: null, // how the taskbar was before Nexus changed it
+  note: '',
   synced: [], // folders of this computer shown under This PC: { id, name, path }
   pins: [], // library paths, or @id/... for synced folders
   recents: [], // { path, rel, name, kind, at }

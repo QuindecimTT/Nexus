@@ -27,7 +27,7 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     const mid = await p.evaluate(async () => { document.querySelector('.rail [data-tab=docs]').click(); const el = document.querySelector('.rail .beam'); let an; for (let i = 0; i < 60 && !an; i++) { await new Promise(requestAnimationFrame); [an] = el.getAnimations(); } if (!an) return 0; an.pause(); const h = [60, 120, 180, 240, 300].map((t) => { an.currentTime = t; return el.getBoundingClientRect().height; }); an.finish(); return Math.max(...h); });
     await sleep(200);
     const b = await beam(), to = await rail.getByRole('button', { name: 'Documents' }).boundingBox(); assert.ok(b.y > a.y + 100 && Math.abs(b.y - to.y) < 1.5, JSON.stringify([a, b, to])); assert.ok(mid > a.h + 40, 'light stretched on the way: ' + mid);
-    await rail.getByRole('button', { name: 'Gallery' }).hover(); await until(() => p.locator('.rail .soft').evaluate((e) => +getComputedStyle(e).opacity > .9)); assert.equal(await p.locator('.rail .tip').innerText(), 'Gallery');
+    await rail.getByRole('button', { name: 'Pictures', exact: true }).hover(); await until(() => p.locator('.rail .soft').evaluate((e) => +getComputedStyle(e).opacity > .9)); assert.equal(await p.locator('.rail .tip').innerText(), 'Pictures');
   });
   await step('add, rename, move, hide and remove tabs', async () => {
     await nav('Add a tab'); await p.getByLabel('Name', { exact: true }).fill('Games'); await p.getByRole('button', { name: 'game', exact: true }).click(); await shot('20-add-tab'); await p.getByRole('button', { name: 'Add tab', exact: true }).click(); await p.locator('h1', { hasText: 'Games' }).waitFor();
@@ -55,7 +55,7 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     await p.getByLabel('Filter this folder').fill('note'); await until(async () => (await names()).length === 1); await p.getByLabel('Clear filter').click();
     const id = (await call('state')).synced[0].id; await assert.rejects(call('rename', '@' + id, 'zzz'), /will not change/); await assert.rejects(call('trash', ['@' + id]), /will not change/);
     if (WIN) { await call('zip', [`@${id}/Projects`, `@${id}/notes.md`], '@' + id); assert.ok(fs.statSync(at('pc.zip')).size > 200); assert.ok((await call('places')).drives.some((d) => d.path === 'C:\\' && d.total > 0)); }
-    await nav('Files'); await entry('Gallery').waitFor(); assert.equal(await entry('notes.md').count(), 0); // the in-app library stays separate
+    await nav('Files'); await entry('Pictures').waitFor(); assert.equal(await entry('notes.md').count(), 0); // the in-app library stays separate
     await call('unsyncFolder', id); assert.ok(fs.existsSync(at('notes.md'))); await assert.rejects(call('list', '@' + id), /no longer connected/);
   });
   await step('search Google from the search bar, in the chosen browser', async () => {
@@ -70,7 +70,7 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     await section('Appearance'); await p.getByRole('button', { name: 'Ember' }).click(); await until(async () => (await p.evaluate(() => document.documentElement.style.getPropertyValue('--c1'))) === '#ff3b1f'); await p.getByRole('radio', { name: 'Off' }).click(); await until(async () => (await p.evaluate(() => document.documentElement.dataset.motion)) === 'off'); await p.getByRole('radio', { name: 'Full' }).click();
     await p.getByRole('radio', { name: 'Large', exact: true }).click(); await until(async () => (await p.evaluate(() => innerWidth)) < 1800); await p.getByRole('radio', { name: 'Normal' }).click(); await until(async () => (await p.evaluate(() => innerWidth)) >= 1000);
     await p.getByLabel('Find a setting').fill('brave'); await p.getByText('Search with').waitFor(); await p.getByLabel('Find a setting').fill('');
-    await section('Home page'); await p.getByRole('switch', { name: 'Calendar' }).click(); await nav('Home'); await p.locator('.system').waitFor(); assert.equal(await p.locator('.calendar').count(), 0);
+    await section('Home page'); await p.getByRole('switch', { name: 'Calendar' }).click(); await nav('Home'); await p.locator('.reactor').waitFor(); assert.equal(await p.locator('.calendar').count(), 0);
     await nav('Settings'); await section('Shortcuts'); await p.getByRole('button', { name: /^Freeze the screen/ }).click(); await p.keyboard.press('Control+Alt+J'); await until(async () => (await saved()).keys.freeze === 'Control+Alt+J'); assert.ok(await app.evaluate(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+J') && !globalShortcut.isRegistered('Control+Alt+L')));
     await call('settings', { onClose: 'nonsense', files: { sort: 5, desc: true } }); const s = await saved(); assert.equal(s.files.sort, 'name'); assert.equal(s.files.desc, true);
   });

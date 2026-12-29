@@ -6,13 +6,16 @@ import './style.css';
 import './look.css';
 import './home.css';
 import './files.css';
+import './deck.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ExternalLink, Maximize, Minimize, Minus, PanelLeftClose, Plus, Search as SearchIcon, Settings as Cog, Snowflake, X } from 'lucide-react';
+import { ChevronsLeft, ChevronsRight, ExternalLink, Maximize, Minimize, Minus, PanelLeftClose, Plus, Search as SearchIcon, Settings as Cog, Snowflake, X } from 'lucide-react';
 import { applyLook } from './theme.js';
 import { Backdrop } from './Backdrop.jsx';
 import { LightNav, TabArt, TabEditor, tabName, useTabMenu } from './Tabs.jsx';
-import { Ctx, Logo, call, nx, timeParts, useClock, useNexus } from './lib.jsx';
+import { Tubes, useSystem, useWindows } from './Live.jsx';
+import { useAppMenu } from './Apps.jsx';
+import { AppArt, Ctx, Logo, call, nx, timeParts, useClock, useNexus } from './lib.jsx';
 import { Confirm } from './ui.jsx';
 import { Search } from './Search.jsx';
 import Home from './Home.jsx';
@@ -23,25 +26,30 @@ import Docs from './Docs.jsx';
 import Settings from './Settings.jsx';
 import Sidebar from './Sidebar.jsx';
 import Freeze from './Freeze.jsx';
+import { SyncDialog } from './Sync.jsx';
 
 const PAGES = { home: Home, apps: Apps, board: Apps, files: Files, pc: Computer, gallery: Gallery, docs: Docs, settings: Settings };
 
-const Item = ({ id, icon: I, label, onClick, cls = '', on }) => <button className={'rail-item ' + cls + (on ? ' on' : '')} data-tab={id} data-tip={label} aria-current={on ? 'page' : undefined} aria-label={label} onClick={onClick}><I size={21} strokeWidth={1.7} /></button>;
+const Item = ({ id, icon: I, label, onClick, cls = '', on }) => <button className={'rail-item ' + cls + (on ? ' on' : '')} data-tab={id} data-tip={label} aria-current={on ? 'page' : undefined} aria-label={label} onClick={onClick}><span><I size={21} strokeWidth={1.7} /></span><b>{label}</b></button>;
 
 function Rail({ active, go, act }) {
-  const { state, openTab, editTab } = useNexus();
+  const { state, openTab, editTab, launch, run } = useNexus(), s = state.settings;
+  const sys = useSystem(s.sidebarPulse), [open] = useWindows(s.railApps), [appMenu, menu2] = useAppMenu();
+  const apps = s.railApps ? [...state.apps].filter((a) => !a.page).sort((a, b) => b.launches - a.launches).slice(0, 12) : [];
   const [openMenu, menu] = useTabMenu();
   return (
     <>
-      <LightNav className="rail" tips active={active} aria-label="Main">
-        <button className="rail-logo" aria-label="Nexus" onClick={() => go({ page: 'home' })}><Logo size={42} /></button>
+      <LightNav className={'rail' + (s.railWide ? ' wide' : '')} tips={!s.railWide} active={active} aria-label="Main">
+        <button className="rail-logo" aria-label="Nexus" onClick={() => go({ page: 'home' })}><span><Logo size={42} /></span><b>Nexus</b></button>
         <div className="rail-tabs" data-scroll>
-          {state.tabs.filter((t) => !t.hidden).map((t) => <button key={t.id} className={'rail-item' + (active === t.id ? ' on' : '')} data-tab={t.id} data-tip={tabName(t)} aria-current={active === t.id ? 'page' : undefined} aria-label={tabName(t)} onClick={() => openTab(t)} onContextMenu={(e) => openMenu(e, t)}><TabArt tab={t} />{(t.type === 'link' || t.type === 'program') && <ExternalLink className="ext" size={11} aria-hidden />}</button>)}
+          {state.tabs.filter((t) => !t.hidden).map((t) => <button key={t.id} className={'rail-item' + (active === t.id ? ' on' : '')} data-tab={t.id} data-tip={tabName(t)} aria-current={active === t.id ? 'page' : undefined} aria-label={tabName(t)} onClick={() => openTab(t)} onContextMenu={(e) => openMenu(e, t)}><span><TabArt tab={t} /></span><b>{tabName(t)}</b>{(t.type === 'link' || t.type === 'program') && <ExternalLink className="ext" size={11} aria-hidden />}</button>)}
           <Item id="+" icon={Plus} label="Add a tab" cls="plus" onClick={() => editTab({})} />
+          {apps.length > 0 && <div className="rail-apps">{apps.map((a) => <button key={a.id} className={'rail-item app' + (open?.some((w) => w.app === a.id) ? ' live' : '')} data-tab={'app-' + a.id} data-tip={a.name} aria-label={`Open ${a.name}`} style={{ '--c': a.color || 'var(--accent)' }} onClick={() => launch(a)} onContextMenu={(e) => appMenu(e, a)}><span><AppArt app={a} size={34} /></span><b>{a.name}</b></button>)}</div>}
         </div>
-        <div className="rail-end"><Item id="freeze" icon={Snowflake} label="Freeze screen" cls="ice" onClick={() => act('freeze')} /><Item id="shrink" icon={PanelLeftClose} label="Shrink to sidebar" onClick={() => act('sidebar')} /><Item id="settings" on={active === 'settings'} icon={Cog} label="Settings" onClick={() => go({ page: 'settings' })} /></div>
+        {s.sidebarPulse && <Tubes sys={sys} />}
+        <div className="rail-end"><Item id="wide" icon={s.railWide ? ChevronsLeft : ChevronsRight} label={s.railWide ? 'Make narrow' : 'Make wide'} onClick={() => run(() => call('settings', { railWide: !s.railWide }))} /><Item id="freeze" icon={Snowflake} label="Freeze screen" cls="ice" onClick={() => act('freeze')} /><Item id="shrink" icon={PanelLeftClose} label="Shrink to sidebar" onClick={() => act('sidebar')} /><Item id="settings" on={active === 'settings'} icon={Cog} label="Settings" onClick={() => go({ page: 'settings' })} /></div>
       </LightNav>
-      {menu}
+      {menu}{menu2}
     </>
   );
 }
@@ -67,6 +75,7 @@ function Main() {
   const [editing, setEditing] = useState(null);
   const [tabForm, setTabForm] = useState(null);
   const [ask, setAsk] = useState(null);
+  const [syncing, setSyncing] = useState(null);
   const [palette, setPalette] = useState(false);
   const [media, setMedia] = useState(null);
   const [arrive, setArrive] = useState(0);
@@ -127,7 +136,7 @@ function Main() {
     if (rel !== null) return openEntry({ rel, name: h.name, kind: h.kind });
     await call('openExternalPath', h.path);
   }), []);
-  const ctx = useMemo(() => ({ state, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, openTab, confirm }), [state]);
+  const ctx = useMemo(() => ({ state, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, syncFolder: setSyncing, openTab, confirm }), [state]);
   if (!state) return null;
   const Page = PAGES[route.page];
   return (
@@ -141,6 +150,7 @@ function Main() {
       {media && <Viewer items={[media]} start={0} onClose={() => setMedia(null)} />}
       {editing && <AppEditor app={editing} onClose={() => setEditing(null)} />}
       {tabForm && <TabEditor tab={tabForm} onClose={() => setTabForm(null)} />}
+      {syncing && <SyncDialog rel={syncing} onClose={() => setSyncing(null)} />}
       {ask && <Confirm {...ask} onClose={() => setAsk(null)} />}
       {toastMsg && <div className={'toast' + (toastMsg.bad ? ' bad' : '')} role="status">{toastMsg.text}</div>}
     </Ctx.Provider>

@@ -104,6 +104,6 @@ export function useDrop(onPaths) {
     onDragEnter: (e) => { if (has(e)) { e.preventDefault(); depth.current++; set(true); } },
     onDragOver: (e) => { if (has(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } },
     onDragLeave: (e) => { if (has(e) && --depth.current <= 0) { depth.current = 0; set(false); } },
-    onDrop: (e) => { if (!has(e)) return; e.preventDefault(); depth.current = 0; set(false); const p = [...e.dataTransfer.files].map((f) => window.nexus.pathOf(f)).filter(Boolean); if (p.length) onPaths(p); },
+    onDrop: (e) => { if (!has(e)) return; e.preventDefault(); depth.current = 0; set(false); if (e.nativeEvent.taken) return; const p = [...e.dataTransfer.files].map((f) => window.nexus.pathOf(f)).filter(Boolean); if (p.length) onPaths(p); },
   }];
 }

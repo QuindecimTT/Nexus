@@ -7,7 +7,7 @@ import { call, iconUrl, useNexus } from './lib.jsx';
 import { Btn, MenuAt, Modal } from './ui.jsx';
 
 const GLYPHS = { house: House, apps: AppWindow, folder: Folder, drive: HardDrive, images: Images, doc: FileText, star: Star, heart: Heart, game: Gamepad2, joystick: Joystick, swords: Swords, rocket: Rocket, flame: Flame, zap: Zap, sparkles: Sparkles, crown: Crown, globe: Globe, mail: Mail, chat: MessageCircle, users: Users, bell: Bell, music: Music, headphones: Headphones, mic: Mic, movie: Clapperboard, tv: Tv, camera: Camera, brush: Brush, palette: Palette, book: BookOpen, school: GraduationCap, work: Briefcase, calendar: Calendar, idea: Lightbulb, code: Code2, terminal: Terminal, bot: Bot, lab: FlaskConical, tools: Wrench, shield: Shield, box: Box, cloud: Cloud, monitor: Monitor, map: MapIcon, plane: Plane, car: Car, coffee: Coffee, gym: Dumbbell, shop: ShoppingCart, money: PiggyBank };
-export const BUILT_IN = { home: ['Home', 'house'], apps: ['Programs', 'apps'], files: ['Files', 'folder'], pc: ['This PC', 'drive'], gallery: ['Gallery', 'images'], docs: ['Documents', 'doc'] };
+export const BUILT_IN = { home: ['Home', 'house'], apps: ['Programs', 'apps'], files: ['Files', 'folder'], pc: ['This PC', 'drive'], gallery: ['Pictures', 'images'], docs: ['Documents', 'doc'] };
 const TYPES = [['board', 'Page of icons', 'Its own page to fill with programs, folders and links', 'star'], ['folder', 'Folder', 'Opens a folder of this computer inside Nexus', 'folder'], ['link', 'Website', 'Opens a web page in your browser', 'globe'], ['program', 'Program or file', 'Opens it straight away', 'rocket']];
 
 export const tabName = (t) => t.name || BUILT_IN[t.id]?.[0] || 'Tab';
@@ -46,9 +46,9 @@ export function LightNav({ active, className, tips, children, ...rest }) {
   const leave = () => { soft.current.style.opacity = 0; setTip(null); };
   return (
     <nav ref={nav} className={'skin ' + className} onMouseOver={over} onMouseLeave={leave} onFocus={over} onBlur={leave} onScrollCapture={() => { place(false); leave(); }} {...rest}>
-      <i className="skin-edge" aria-hidden /><i className="skin-light" aria-hidden /><i className="soft" ref={soft} aria-hidden /><i className="beam" ref={beam} aria-hidden />
+      <i className="skin-edge" aria-hidden /><i className="skin-light" aria-hidden><b /><b /><b /></i><i className="skin-comet" aria-hidden /><i className="soft" ref={soft} aria-hidden /><i className="beam" ref={beam} aria-hidden />
       {children}
-      {tip && <span className="tip" style={{ top: tip.top }}>{tip.text}</span>}
+      {tips && tip && <span className="tip" style={{ top: tip.top }}>{tip.text}</span>}
     </nav>
   );
 }
