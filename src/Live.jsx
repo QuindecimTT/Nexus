@@ -36,7 +36,7 @@ export function Spark({ values, w = 200, h = 40 }) {
 
 /** Three neon tubes that fill with processor, memory and disk use. */
 export function Tubes({ sys }) {
-  return <div className="tubes" role="img" aria-label={`Processor ${pct(sys?.cpu)}, memory ${pct(sys?.mem)}, disk ${pct(sys?.disk)}`}>{[['cpu', 1, 'CPU'], ['mem', 4, 'RAM'], ['disk', 2, 'Disk']].map(([k, c, t]) => <span key={k} style={{ '--c': `var(--c${c})` }}><i><b style={{ height: `${Math.max(6, (sys?.[k] || 0) * 100)}%` }} /></i><em>{t}</em><strong>{pct(sys?.[k])}</strong></span>)}</div>;
+  return <div className="tubes" role="img" aria-label={`Processor ${pct(sys?.cpu)}, memory ${pct(sys?.mem)}, disk space ${pct(sys?.disk)}`}>{[['cpu', 1, 'CPU'], ['mem', 4, 'RAM'], ['disk', 2, 'Disk Space']].map(([k, c, t]) => <span key={k} style={{ '--c': `var(--c${c})` }}><i><b style={{ height: `${Math.max(6, (sys?.[k] || 0) * 100)}%` }} /></i><em>{t}</em><strong>{pct(sys?.[k])}</strong></span>)}</div>;
 }
 
 export function WindowArt({ win, size = 30 }) {

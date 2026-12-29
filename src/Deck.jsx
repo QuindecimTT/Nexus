@@ -17,7 +17,7 @@ function Reactor({ sys, tasks }) {
     const o = new ResizeObserver(place); o.observe(el); const home = el.closest('.deck'); home.addEventListener('scroll', place); const t = setTimeout(place, 420);
     return () => { o.disconnect(); clearTimeout(t); home.removeEventListener('scroll', place); stage.ring = null; };
   }, []);
-  const rows = [['Processor', sys?.cpu, 1, pct(sys?.cpu)], ['Memory', sys?.mem, 4, pct(sys?.mem)], ['Disk', sys?.disk, 2, sys ? `${bytes(sys.diskFree)} free` : ''], ['Tasks', tasks[1] ? tasks[0] / tasks[1] : 0, 3, tasks[1] ? `${tasks[0]} of ${tasks[1]} done` : 'None yet']];
+  const rows = [['Processor', sys?.cpu, 1, pct(sys?.cpu)], ['Memory', sys?.mem, 4, pct(sys?.mem)], ['Disk Space', sys?.disk, 2, sys ? `${bytes(sys.diskFree)} free` : ''], ['Tasks', tasks[1] ? tasks[0] / tasks[1] : 0, 3, tasks[1] ? `${tasks[0]} of ${tasks[1]} done` : 'None yet']];
   return (
     <div className="reactor">
       <div className="reactor-art atom-on" ref={ref}>

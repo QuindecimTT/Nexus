@@ -542,6 +542,7 @@ async function sendFile(file, req) {
   return new Response(size ? Readable.toWeb(fs.createReadStream(file, { start, end })) : '', { status, headers });
 }
 
+const leftOut = (rel) => store.data.leftOut.some((v) => rel === v || rel.startsWith(v + '/'));
 const veiled = (rel) => store.data.veiled.some((v) => rel === v || rel.startsWith(v + '/'));
 /** Only a handful of pixels are left, so there is nothing to make out however closely someone looks. */
 async function blurred(file) {
@@ -753,7 +754,7 @@ function repoint(from, to) {
   const fix = (r) => (r === from ? to : r?.startsWith(from + '/') ? to + r.slice(from.length) : r);
   store.update((d) => {
     d.settings.home.photosFrom = fix(d.settings.home.photosFrom);
-    d.pins = d.pins.map(fix); d.veiled = d.veiled.map(fix); d.covers = Object.fromEntries(Object.entries(d.covers).map(([k, v]) => [fix(k), v]));
+    d.pins = d.pins.map(fix); d.veiled = d.veiled.map(fix); d.leftOut = d.leftOut.map(fix); d.covers = Object.fromEntries(Object.entries(d.covers).map(([k, v]) => [fix(k), v]));
     d.recents = d.recents.map((r) => (r.rel ? { ...r, rel: fix(r.rel), name: path.posix.basename(fix(r.rel)) } : r));
   });
 }
@@ -875,7 +876,7 @@ const api = {
     if (b?.nexusBackup !== 1) throw new Error('That is not a Nexus backup.');
     for (const [n, data] of Object.entries(b.icons || {})) if (/^(auto|own)-[a-f0-9]+\.\w+$/.test(n) && data) await fsp.writeFile(dataDir('icons', n), Buffer.from(data, 'base64'));
     const list = (v) => (Array.isArray(v) ? v : []);
-    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'veiled', 'tasks']) d[k] = list(b[k]); d.covers = Object.fromEntries(Object.entries(b.covers || {}).filter(([, v]) => typeof v === 'string' && fs.existsSync(dataDir('icons', path.basename(v))))); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
+    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'veiled', 'leftOut', 'tasks']) d[k] = list(b[k]); d.covers = Object.fromEntries(Object.entries(b.covers || {}).filter(([, v]) => typeof v === 'string' && fs.existsSync(dataDir('icons', path.basename(v))))); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
     lib.synced = store.data.synced; lib.links = store.data.links; lib.fresh();
     watchLibrary(); loginItem(); taskbar();
     registerKeys(); placeSidebar(); reindex();
@@ -1098,7 +1099,7 @@ const api = {
     for (const p of all) await shell.trashItem(p);
     lib.fresh();
     const gone = (x) => x && rels.some((r) => x === r || x.startsWith(r + '/'));
-    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.veiled = d.veiled.filter((x) => !gone(x)); d.covers = Object.fromEntries(Object.entries(d.covers).filter(([k]) => !gone(k))); d.recents = d.recents.filter((x) => !gone(x.rel)); });
+    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.veiled = d.veiled.filter((x) => !gone(x)); d.leftOut = d.leftOut.filter((x) => !gone(x)); d.covers = Object.fromEntries(Object.entries(d.covers).filter(([k]) => !gone(k))); d.recents = d.recents.filter((x) => !gone(x.rel)); });
   },
   reveal: (p) => shell.showItemInFolder(path.isAbsolute(p) ? p : lib.abs(p)),
   openLibrary: (rel) => shell.openPath(lib.abs(rel || '')).then(() => {}),
@@ -1113,7 +1114,21 @@ const api = {
   import: (paths, dest) => lib.importPaths(paths, dest),
 
   // gallery
-  albums: () => lib.albums(),
+  albums: async () => (await lib.albums()).filter((a) => !leftOut(a.rel)),
+  /** Leave a folder, and everything in it, out of Pictures. The files stay where they are. */
+  leaveOut: (rel, on) => {
+    if (!rel) return;
+    store.update((d) => {
+      d.leftOut = d.leftOut.filter((x) => x !== rel); if (on) d.leftOut.push(String(rel));
+      const from = d.settings.home.photosFrom; if (on && (from === rel || from.startsWith(rel + '/'))) d.settings.home.photosFrom = '*';
+    });
+  },
+  /** Every folder with pictures somewhere inside it, for choosing which to leave out. */
+  pictureFolders: async () => {
+    const n = new Map();
+    for (const f of await lib.walk()) if (f.kind === 'image' || f.kind === 'video') for (let d = path.posix.dirname(f.rel); d !== '.'; d = path.posix.dirname(d)) n.set(d, (n.get(d) || 0) + 1);
+    return [...n].filter(([rel]) => rel !== 'Pictures' && !leftOut(rel)).map(([rel, count]) => ({ rel, count })).sort((a, b) => a.rel.localeCompare(b.rel));
+  },
   veil: (rel, on) => store.update((d) => { d.veiled = d.veiled.filter((x) => x !== rel); if (on) d.veiled.push(String(rel)); }),
   /** A thumbnail of the person's own: `from` is a picture in the library, null asks for a file, and false goes back to the usual one. */
   setCover: async (rel, from = null) => {
@@ -1126,8 +1141,10 @@ const api = {
   },
   album: (rel) => lib.album(rel, store.data.settings.numbering),
   /** Every picture in the library, the newest here first. A copied picture keeps its old date, so when it arrived counts too. */
-  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => f.kind === 'image' || f.kind === 'video').sort((a, b) => at(b) - at(a)); },
-  latestPhotos: async (n, from = '*') => (await api.photos()).filter((f) => f.kind === 'image' && !f.cloud && !veiled(f.rel) && (from === '*' || path.posix.dirname(f.rel) === (from || '.') || (from && f.rel.startsWith(from + '/')))).slice(0, n),
+  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => (f.kind === 'image' || f.kind === 'video') && !leftOut(f.rel)).sort((a, b) => at(b) - at(a)); },
+  /** Random pictures. The same seed gives the same ones, so they stay put while files come and go. */
+  somePhotos: async (n, from = '*', seed = '') => (await api.photos()).filter((f) => f.kind === 'image' && !f.cloud && !veiled(f.rel) && (from === '*' || path.posix.dirname(f.rel) === (from || '.') || (from && f.rel.startsWith(from + '/'))))
+    .map((f) => [crypto.createHash('md5').update(seed + f.rel).digest('hex'), f]).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(0, n).map(([, f]) => f),
   importPhotos: async (paths, dest) => {
     const zips = paths.filter((p) => /\.zip$/i.test(p)), rest = paths.filter((p) => !/\.zip$/i.test(p));
     let last = null;
@@ -1143,7 +1160,7 @@ const api = {
 
   // documents
   docs: () => lib.docs(),
-  newDoc: (name, body, as) => lib.createDoc(name, body, (as || store.data.settings.newDocAs) === 'txt' ? 'txt' : 'html'),
+  newDoc: (name, body, as) => lib.createDoc(name, body, (as || store.data.settings.docType) === 'txt' ? 'txt' : 'html'),
   /** From plain text to a document with formatting. Nothing is lost that way, so the text file goes to the Recycle Bin. */
   formatDoc: async (rel, html) => {
     const old = lib.own(rel), to = await lib.createDoc(path.parse(old).name, html, 'html', path.posix.dirname(rel));

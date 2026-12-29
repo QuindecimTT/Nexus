@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, RotateCcw, ChevronLeft, ChevronRight, ExternalLink, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, RotateCcw, ChevronLeft, ChevronRight, ExternalLink, FolderMinus, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { bytes, call, full, isVeiled, nx, useLoad, useNexus } from './lib.jsx';
 import { Art, MoveMark, Still, isVideo } from './Moving.jsx';
 import { tabName } from './Tabs.jsx';
@@ -45,10 +45,10 @@ export function Viewer({ items, start, numbered, quiet, auto, onClose }) {
 export default function Gallery({ route }) {
   const { state, go, run, toast, confirm } = useNexus();
   const inAlbum = route.album !== undefined;
-  const [albums] = useLoad(() => call('albums'), []);
+  const [albums] = useLoad(() => call('albums'), [state.leftOut.join('|')]);
   const [album, reload] = useLoad(() => (inAlbum ? call('album', route.album) : Promise.resolve(null)), [route.album, state.settings.numbering]);
   const everything = !inAlbum && state.settings.pictures === 'all', [limit, setLimit] = useState(300);
-  const [all, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything]);
+  const [all, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything, state.leftOut.join('|')]);
   const [open, setOpen] = useState(null);
   const [menu, setMenu] = useState(null);
   const [ask, setAsk] = useState(null);
@@ -71,6 +71,7 @@ export default function Gallery({ route }) {
       ...(state.covers[rel] ? [['Use the default thumbnail', RotateCcw, () => run(() => call('setCover', rel, false))]] : []),
     ];
   };
+  const leave = (rel) => ['Leave this folder out of Pictures', FolderMinus, () => run(async () => { await call('leaveOut', rel, true); toast('Left out. Bring it back in Settings > Pictures.'); if (inAlbum) go({ page: 'gallery' }); })];
   const save = (p) => run(() => call('settings', p)), numbersOn = inAlbum ? !!album?.numbered : state.settings.numbering === 'always';
   const tops = (numbers) => <span className="top-flips">{numbers && <label><span>Numbers</span><Switch label="Numbers" on={numbersOn} onChange={(v) => save({ numbering: v ? 'always' : 'never' })} /></label>}<label title="Off: GIFs and videos stand still until you click them"><span>Play GIFs and videos</span><Switch label="Play GIFs and videos" on={state.settings.animate} onChange={(v) => save({ animate: v })} /></label></span>;
   const count = (n, videos) => `${n} ${videos ? (n === 1 ? 'item' : 'items') : n === 1 ? 'image' : 'images'}`;
@@ -78,7 +79,7 @@ export default function Gallery({ route }) {
   const progress = prog && <div className="progress" role="status">Unpacking {prog.name}<i><b style={{ width: `${prog.n / prog.of * 100}%` }} /></i>{prog.n} of {prog.of}</div>;
 
   const folderOf = (im) => im.rel.split('/').slice(0, -1).join('/');
-  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} className={isVeiled(im.rel) ? 'veiled' : ''} onClick={() => setOpen(i)} title={im.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })]] : []), null, ['Delete', Trash2, () => del(im), true]] }); }}><Art e={im} alt={im.name} play={state.settings.animate} /><MoveMark e={im} />{numbered && <span className="num">{im.n ?? i + 1}</span>}<em>{im.name}</em></button>)}</div>;
+  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} className={isVeiled(im.rel) ? 'veiled' : ''} onClick={() => setOpen(i)} title={im.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })], ...(folderOf(im) === 'Pictures' || folderOf(im).startsWith('@') ? [] : [leave(folderOf(im))])] : []), null, ['Delete', Trash2, () => del(im), true]] }); }}><Art e={im} alt={im.name} play={state.settings.animate} /><MoveMark e={im} />{numbered && <span className="num">{im.n ?? i + 1}</span>}<em>{im.name}</em></button>)}</div>;
 
   let body;
   if (inAlbum) {
@@ -94,7 +95,7 @@ export default function Gallery({ route }) {
     body = <>
       <header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'gallery'))}</h1><p>{everything ? `All ${all?.length ?? ''} pictures and videos in your library, the newest first.` : 'Every folder in your library that has images in it shows up here.'}</p></div><div className="row">{tops(everything)}<Seg label="Show" value={everything ? 'all' : 'folders'} onChange={(v) => { setOpen(null); run(() => call('settings', { pictures: v })); }} options={[['folders', 'Folders'], ['all', 'All pictures']]} />{addBtn}</div></header>
       {everything && all?.length > 0 && <>{photos(all.slice(0, limit), numbersOn)}{all.length > limit && <div className="more-row"><Btn onClick={() => setLimit(limit + 300)}>Show more</Btn></div>}{open !== null && all[open] && <Viewer items={all} start={open} auto={state.settings.animate} onClose={() => setOpen(null)} />}</>}
-      {everything && all?.length ? null : albums?.length && !everything ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], ...looks(a.rel), null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
+      {everything && all?.length ? null : albums?.length && !everything ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], ...looks(a.rel), ...(a.rel === 'Pictures' ? [] : [leave(a.rel)]), null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
         <span className={'stack c' + (state.covers[a.rel] ? 1 : a.covers.length) + (isVeiled(a.rel) ? ' veiled' : '')}>{(state.covers[a.rel] ? [a] : a.covers).map((c) => <Art key={c.rel} e={c} play={state.settings.animate} />)}</span><b>{a.name}</b><small>{count(a.count, a.videos)}{a.parent ? ` in ${a.parent}` : ''}</small></button>)}</div>
         : (everything ? all : albums) && <Empty icon={Images} title="No pictures yet" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
     </>;

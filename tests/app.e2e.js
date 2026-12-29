@@ -76,7 +76,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await p.locator('.entry', { hasText: 'budget.xlsx' }).click({ button: 'right' }); await p.getByRole('menuitem', { name: 'Rename' }).waitFor(); await p.keyboard.press('Escape');
   });
   await step('document editor formats, saves and exports', async () => {
-    await call('settings', { newDocAs: 'rich' }); await p.keyboard.press('Control+n'); const ed = p.locator('.ProseMirror'); await ed.waitFor(); await ed.click();
+    await p.keyboard.press('Control+n'); const ed = p.locator('.ProseMirror'); await ed.waitFor(); await ed.click();
     const type = (t) => p.keyboard.type(t);
     await type('# The sword in the snow\n'); await type('Everyone in the valley knew the story, but only '); await p.getByLabel('Bold (Ctrl+B)').click(); await type('Mara'); await p.getByLabel('Bold (Ctrl+B)').click(); await type(' knew where the blade was buried.\n');
     await type('## Chapter list\n'); await type('1. The frozen pass\nThe lantern keeper\n\n'); await type('> Winter keeps what it is given.\n\n'); await type('[ ] Draft the ending\nCheck the map\n\n');
@@ -167,7 +167,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     assert.ok(!app.windows().some((w) => w.url().includes('freeze'))); const s = await call('state'); assert.equal(s.apps.length, 16); assert.ok(s.hasPin); assert.ok(!JSON.stringify(s).includes('hash'));
   });
   await step('closing right after typing still saves', async () => {
-    await call('settings', { newDocAs: 'txt' }); await p.keyboard.press('Control+n'); await p.locator('.ProseMirror').click(); await p.keyboard.type('last words'); await p.getByRole('button', { name: 'Close Nexus' }).click(); await until(() => fs.readFileSync(lib('Documents/Untitled.txt'), 'utf8') === 'last words');
+    await call('settings', { docType: 'txt' }); await p.keyboard.press('Control+n'); await p.locator('.ProseMirror').click(); await p.keyboard.type('last words'); await p.getByRole('button', { name: 'Close Nexus' }).click(); await until(() => fs.readFileSync(lib('Documents/Untitled.txt'), 'utf8') === 'last words');
   });
   console.log(errors.length ? 'page errors:\n' + [...new Set(errors)].join('\n') : 'no page errors'); console.log('shots in', shots);
   await Promise.race([app.close().catch(() => {}), sleep(5000)]); process.exit();

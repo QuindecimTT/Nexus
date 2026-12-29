@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Snowflake, Upload, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Shuffle, Snowflake, Upload, X } from 'lucide-react';
 import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus, isVeiled } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
 import { Art, Still } from './Moving.jsx';
@@ -82,7 +82,7 @@ function System() {
   const all = state.tasks.length, done = state.tasks.filter((t) => t.done).length, pct = (v) => `${Math.round((v || 0) * 100)}%`;
   return (
     <section className="card system"><header><h2>Your computer</h2></header>
-      <div className="gauges"><Gauge label="Processor" c="var(--c1)" v={s?.cpu} text={pct(s?.cpu)} /><Gauge label="Memory" c="var(--c4)" v={s?.mem} text={pct(s?.mem)} /><Gauge label="Disk" c="var(--c3)" v={s?.disk} text={pct(s?.disk)} note={s && `${bytes(s.diskFree)} free`} /><Gauge label="Tasks" c="var(--c2)" v={all ? done / all : 0} text={all ? `${done}/${all}` : '0'} note={all ? 'done' : 'none yet'} /></div>
+      <div className="gauges"><Gauge label="Processor" c="var(--c1)" v={s?.cpu} text={pct(s?.cpu)} /><Gauge label="Memory" c="var(--c4)" v={s?.mem} text={pct(s?.mem)} /><Gauge label="Disk Space" c="var(--c3)" v={s?.disk} text={pct(s?.disk)} note={s && `${bytes(s.diskFree)} free`} /><Gauge label="Tasks" c="var(--c2)" v={all ? done / all : 0} text={all ? `${done}/${all}` : '0'} note={all ? 'done' : 'none yet'} /></div>
     </section>
   );
 }
@@ -130,7 +130,7 @@ export function Calendar() {
 /** Which folder the pictures on the home page come from. Hidden folders are not offered. */
 export function PhotosFrom() {
   const { state, run } = useNexus(), from = state.settings.home.photosFrom;
-  const [albums] = useLoad(() => call('albums'), []);
+  const [albums] = useLoad(() => call('albums'), [state.leftOut.join('|')]);
   const list = (albums || []).filter((a) => !isVeiled(a.rel)).map((a) => [a.rel, a.parent ? `${a.name} (${a.parent})` : a.name]);
   if (from !== '*' && !list.some(([v]) => v === from)) list.unshift([from, from.split('/').pop() || 'Library']);
   return <Pick label="Pictures from" value={from} options={[['*', 'All pictures'], ...list]} onChange={(v) => run(() => call('settings', { home: { ...state.settings.home, photosFrom: v } }))} />;
@@ -138,14 +138,16 @@ export function PhotosFrom() {
 
 export function Spotlight() {
   const { go, state } = useNexus();
-  const { photosFrom: from, photosAs } = state.settings.home, grid = photosAs !== 'one';
-  const [pics] = useLoad(() => call('latestPhotos', grid ? 40 : 8, from), [state.veiled.join('|'), from, grid]);
+  const { photosFrom: from, photosAs, photosCount } = state.settings.home, grid = photosAs !== 'one';
+  const [seed, setSeed] = useState(() => String(Math.random())); // new pictures on every visit
+  const [pics] = useLoad(() => call('somePhotos', grid ? photosCount : Math.min(8, photosCount), from, seed), [state.veiled.join('|'), state.leftOut.join('|'), from, grid, photosCount, seed]);
+  const again = <button className="icon-btn" aria-label="Show other pictures" title="Show other pictures" onClick={() => { setSeed(String(Math.random())); setI(0); }}><Shuffle size={15} /></button>;
   const [i, setI] = useState(0);
   const n = pics?.length || 0, at = n ? i % n : 0;
   useEffect(() => { if (grid || n < 2 || state.settings.motion === 'off') return; const t = setInterval(() => setI((x) => x + 1), 9000); return () => clearInterval(t); }, [n, grid, state.settings.motion]);
   const show = (p) => go({ page: 'gallery', album: p.rel.split('/').slice(0, -1).join('/'), photo: p.rel });
   if (!n || grid) return (
-    <section className="card spot-card"><header><h2>Latest pictures</h2><span className="grow" /><PhotosFrom /></header>
+    <section className="card spot-card"><header><h2>Pictures</h2><span className="grow" />{again}<PhotosFrom /></header>
       {n ? <div className="spot-grid">{pics.map((x) => <button key={x.rel} aria-label={`Open ${x.name}`} title={x.name} onClick={() => show(x)}><Art e={x} play={state.settings.animate} /></button>)}</div>
         : pics && <button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>No pictures here</b><span>Add pictures or a .zip, or choose another folder</span></button>}
     </section>
@@ -154,8 +156,8 @@ export function Spotlight() {
   return (
     <section className="card spotlight has">
       <button className="spot" aria-label={`Open ${p.name}`} onClick={() => show(p)}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && (/\.(gif|webp)$/i.test(x.rel) && !state.settings.animate ? <Still key={x.rel} src={full(x)} max={1200} className={k === at ? 'on' : ''} /> : <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />))}</button>
-      <div className="spot-from"><PhotosFrom /></div>
-      <div className="spot-info"><small>Latest pictures</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: folder.join('/') })}>{folder[folder.length - 1] || 'Library'}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
+      <div className="spot-from">{again}<PhotosFrom /></div>
+      <div className="spot-info"><small>From your pictures</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: folder.join('/') })}>{folder[folder.length - 1] || 'Library'}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
     </section>
   );
 }
