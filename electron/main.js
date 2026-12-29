@@ -10,6 +10,7 @@ const { Store } = require('./store');
 const { Library, kindOf, extOf, safeName, docHtml } = require('./library');
 const { SearchIndex } = require('./search');
 const { Updater, PAGE } = require('./updates');
+const win32 = require('./win32');
 
 const TEST = !app.isPackaged && process.env.NEXUS_TEST_DIR;
 app.setPath('userData', TEST ? path.join(TEST, 'data') : path.join(app.getPath('appData'), 'Nexus Dashboard'));
@@ -84,14 +85,11 @@ function createMain(show) {
   const w = Math.min(1440, workArea.width - 80), h = Math.min(900, workArea.height - 80);
   mainWin = new BrowserWindow({
     width: w, height: h, minWidth: 980, minHeight: 620, center: true, frame: false, show: false,
-    backgroundColor: '#07090d', icon: ICON, title: 'Nexus', fullscreen: show, webPreferences,
+    backgroundColor: '#07090d', icon: ICON, title: 'Nexus', webPreferences,
   });
   guard(mainWin);
   mainWin.loadURL(page('main'));
-  if (show) mainWin.once('ready-to-show', () => { mainWin.show(); });
-  const state = () => send(mainWin, 'window', { full: mainWin.isFullScreen() });
-  mainWin.on('enter-full-screen', state);
-  mainWin.on('leave-full-screen', state);
+  mainWin.once('ready-to-show', () => { setFull(true); if (show) mainWin.show(); });
   let flushed = false;
   mainWin.on('close', (e) => {
     if (freeze.on && !freeze.sessionEnding) return e.preventDefault();
@@ -106,9 +104,29 @@ function createMain(show) {
   mainWin.on('closed', () => { quitting = true; app.quit(); });
 }
 
+// Windows shrinks a native fullscreen window by a pixel whenever it loses focus, which made the
+// dashboard jump when the Windows key was pressed. Covering the screen as a plain window does not.
+let full = false, windowed = null;
+function setFull(on) {
+  if (on) {
+    if (!full) windowed = mainWin.getBounds();
+    const { bounds } = screen.getDisplayMatching(mainWin.getBounds());
+    full = true;
+    mainWin.setResizable(false);
+    mainWin.setMovable(false);
+    mainWin.setBounds(bounds);
+  } else {
+    full = false;
+    mainWin.setResizable(true);
+    mainWin.setMovable(true);
+    if (windowed) mainWin.setBounds(windowed);
+  }
+  send(mainWin, 'window', { full });
+}
+
 function showMain(route) {
   barWin?.hide();
-  if (!mainWin.isVisible() && !mainWin.__windowed) mainWin.setFullScreen(true);
+  if (full) setFull(true); // the screen may have changed size since
   mainWin.show();
   mainWin.focus();
   if (route) send(mainWin, 'route', route);
@@ -126,7 +144,7 @@ function createSidebar() {
   barWin = new BrowserWindow({
     width: BAR.win, height: 600, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false,
     resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true,
-    roundedCorners: false, icon: ICON, title: 'Nexus sidebar', webPreferences,
+    alwaysOnTop: true, thickFrame: false, roundedCorners: false, icon: ICON, title: 'Nexus sidebar', webPreferences,
   });
   guard(barWin);
   barWin.loadURL(page('sidebar'));
@@ -140,10 +158,18 @@ function placeSidebar() {
   const a = screen.getPrimaryDisplay().workArea;
   const right = store.data.settings.sidebarSide === 'right';
   barWin.setBounds({ x: right ? a.x + a.width - BAR.win : a.x, y: a.y, width: BAR.win, height: a.height });
-  if (store.data.settings.sidebarOnTop) barWin.setAlwaysOnTop(true, 'floating'); else barWin.setAlwaysOnTop(false);
+  raiseSidebar();
+}
+
+/** Keep the bar above whatever else is open, including windows that are themselves always on top. */
+function raiseSidebar() {
+  const top = store.data.settings.sidebarOnTop;
+  if (barWin.isAlwaysOnTop() !== top) barWin.setAlwaysOnTop(top, 'screen-saver');
+  if (top && barWin.isVisible()) { if (win32) win32.topmost(barWin); else barWin.moveTop(); }
 }
 
 function pollBar() {
+  if (++pollBar.n % 16 === 0) raiseSidebar();
   const c = screen.getCursorScreenPoint(), b = barWin.getBounds();
   const w = (barHover || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
   const x = store.data.settings.sidebarSide === 'right' ? b.x + b.width - c.x : c.x - b.x;
@@ -155,12 +181,14 @@ function pollBar() {
   send(barWin, 'hover', over);
 }
 
+pollBar.n = 0;
+
 function showSidebar() {
   if (freeze.on) return;
   placeSidebar();
-  if (mainWin.isVisible()) mainWin.__windowed = !mainWin.isFullScreen();
   pollBar.applied = false;
   barWin.showInactive();
+  placeSidebar();
   send(barWin, 'shown');
   mainWin.hide();
 }
@@ -218,8 +246,12 @@ async function startFreeze() {
     } catch (e) { console.error('Could not capture the desktop', e); }
   }
   for (const k of FREEZE_KEYS) { try { globalShortcut.register(k, () => {}); } catch {} }
+  freeze.cursor = win32?.cursor();
   coverScreens();
-  freeze.timer = setInterval(holdFreeze, 350);
+  freeze.timer = setInterval(holdFreeze, 250);
+  // Give the cover a moment to appear and hide the pointer, then stop all input reaching Windows.
+  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); freeze.blocked = win32.block(); }, 700);
+  freeze.renew = setInterval(() => freeze.blocked && win32.renew(), 5000);
 }
 
 function coverScreens() {
@@ -229,7 +261,9 @@ function coverScreens() {
     const main = d.id === primary;
     const w = new BrowserWindow({
       ...d.bounds, frame: false, show: false, movable: false, resizable: false, minimizable: false, maximizable: false,
-      skipTaskbar: true, focusable: main, backgroundColor: '#05070b', roundedCorners: false, title: 'Nexus is frozen', webPreferences,
+      skipTaskbar: true, focusable: main, alwaysOnTop: true, thickFrame: false, fullscreenable: false, backgroundColor: '#05070b', roundedCorners: false, title: 'Nexus is frozen',
+      // The page still asks for fullscreen, which the keyboard lock needs, but the window must keep its size.
+      webPreferences: { ...webPreferences, disableHtmlFullscreenWindowResize: true },
     });
     guard(w);
     w.__primary = main; w.__display = d.id;
@@ -241,7 +275,7 @@ function coverScreens() {
     w.webContents.on('before-input-event', (e, k) => { if (!/^([0-9]|Backspace|Enter)$/.test(k.key) || k.control || k.alt || k.meta) e.preventDefault(); });
     w.webContents.on('render-process-gone', () => { if (freeze.on) setTimeout(coverScreens, 300); });
     w.loadURL(page('freeze') + (main ? '&primary=1' : ''));
-    w.once('ready-to-show', () => { if (!freeze.on) return; w.show(); if (main) { w.setKiosk(true); w.focus(); lockInput(w); } });
+    w.once('ready-to-show', () => { if (!freeze.on) return; w.setBounds(d.bounds); if (main) { w.show(); w.focus(); lockInput(w); } else w.showInactive(); w.setBounds(d.bounds); onTop(w); });
     return w;
   });
   for (const w of old) { w.__retired = true; if (!w.isDestroyed()) w.destroy(); }
@@ -249,23 +283,31 @@ function coverScreens() {
 
 const lockInput = (w) => w.webContents.executeJavaScript('window.__lock && window.__lock()', true).catch(() => {});
 
+function onTop(w) {
+  if (!w.isAlwaysOnTop()) w.setAlwaysOnTop(true, 'screen-saver');
+  if (win32) win32.topmost(w); else w.moveTop();
+}
+
+/** Keep every screen fully covered: the right size, above both taskbars, and with the keyboard. */
 function holdFreeze() {
   if (!freeze.on) return;
-  for (const w of freeze.wins) if (!w.isDestroyed() && w.isVisible() && !w.isFocused()) {
-    w.setAlwaysOnTop(true, 'screen-saver');
-    w.moveTop();
-    if (w.__primary) { app.focus({ steal: true }); w.focus(); }
+  for (const w of freeze.wins) {
+    if (w.isDestroyed() || !w.isVisible()) continue;
+    const d = screen.getAllDisplays().find((x) => x.id === w.__display), b = w.getBounds();
+    if (d && ['x', 'y', 'width', 'height'].some((k) => d.bounds[k] !== b[k])) w.setBounds(d.bounds);
+    onTop(w);
+    if (w.__primary) { if (!w.isFocused()) { app.focus({ steal: true }); w.focus(); } lockInput(w); }
   }
-  const p = freeze.wins.find((w) => w.__primary);
-  if (p && !p.isDestroyed() && p.isVisible()) lockInput(p);
 }
 
 function endFreeze() {
   freeze.on = false;
-  clearInterval(freeze.timer);
+  clearInterval(freeze.timer); clearInterval(freeze.renew);
+  win32?.unblock(); freeze.blocked = false;
   for (const k of FREEZE_KEYS) { try { globalShortcut.unregister(k); } catch {} }
   for (const w of freeze.wins) if (!w.isDestroyed()) w.destroy();
   freeze.wins = []; freeze.shots = {};
+  if (freeze.cursor) { const at = freeze.cursor; setTimeout(() => win32.moveCursor(at), 60); freeze.cursor = null; }
   if (freeze.back === 'main' && mainWin.isVisible()) mainWin.focus();
 }
 
@@ -427,7 +469,7 @@ function cpuLoad() {
 
 const api = {
   state: () => store.view(),
-  info: () => ({ library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full: mainWin.isFullScreen(), windows: process.platform === 'win32' }),
+  info: () => ({ library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
   system: async () => {
     const d = await fsp.statfs(lib.root);
     return { cpu: cpuLoad(), mem: 1 - os.freemem() / os.totalmem(), memTotal: os.totalmem(), disk: 1 - d.bavail / d.blocks, diskFree: d.bavail * d.bsize, up: os.uptime() };
@@ -437,7 +479,7 @@ const api = {
   sidebar: () => showSidebar(),
   dashboard: (route) => showMain(route),
   minimize: () => mainWin.minimize(),
-  toggleFull: () => mainWin.setFullScreen(!mainWin.isFullScreen()),
+  toggleFull: () => setFull(!full),
   quit: () => mainWin.close(),
   flushed: () => { onFlushed?.(); },
   pinBar: (v) => { barPinned = !!v; },

@@ -123,7 +123,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
   await step('smaller screens fit', async () => {
     for (let i = 0; i < 7; i++) await call('saveApp', { name: 'Extra ' + i, target: src('Writer.exe') });
     await nav('Home');
-    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('main')); w.setFullScreen(false); w.setSize(1280, 720); }); await sleep(1500); await shot('10-home-1280');
+    await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('main')); w.setResizable(true); w.setSize(1280, 720); }); await sleep(1500); await shot('10-home-1280');
     const clash = await p.evaluate(() => { const r = (e) => e.getBoundingClientRect(), hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom; const s = [...document.querySelectorAll('.sat')].map((e) => [e.innerText, r(e)]), bar = r(document.querySelector('.core .search-bar')), out = []; s.forEach(([n, a], i) => { if (hit(a, bar)) out.push(n + ' on search'); s.slice(i + 1).forEach(([m, b]) => hit(a, b) && out.push(n + ' on ' + m)); }); return out; });
     assert.deepEqual(clash, []);
   });
