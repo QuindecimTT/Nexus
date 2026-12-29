@@ -110,3 +110,35 @@ test('versions compare as numbers, and unverifiable downloads are never offered'
   const off = await new Updater({ version: '1.1.0', dir: tmp(), fetch: async () => { throw new Error('net::ERR_INTERNET_DISCONNECTED'); } }).check();
   assert.match(off.message, /could not reach GitHub/);
 });
+
+test('synced folders have their own addresses and important folders are protected', async () => {
+  const d = tmp(), lib = new Library(path.join(d, 'lib')), pc = path.join(d, 'pc');
+  fs.mkdirSync(path.join(pc, 'sub'), { recursive: true }); fs.writeFileSync(path.join(pc, 'a.txt'), 'x'); fs.writeFileSync(path.join(pc, '.secret'), 'x');
+  lib.synced = [{ id: 'k1', name: 'pc', path: pc }];
+  const list = await lib.list('@k1');
+  assert.deepEqual(list.map((e) => [e.rel, !!e.hidden]), [['@k1/sub', false], ['@k1/.secret', true], ['@k1/a.txt', false]]);
+  assert.throws(() => lib.abs('@k1/../lib')); assert.throws(() => lib.abs('@nope/a'), /no longer connected/);
+  assert.equal(lib.rel(path.join(pc, 'sub')), '@k1/sub'); assert.equal(lib.rel('/elsewhere'), null);
+  await assert.rejects(lib.rename('@k1', 'x'), /will not change/); await assert.rejects(lib.move('@k1', 'Files'), /will not change/);
+  assert.ok(lib.isProtected('/') && lib.isProtected(os.homedir()));
+  assert.deepEqual(await lib.copy(['@k1/a.txt'], 'Files'), ['Files/a.txt']); assert.equal(await lib.move('@k1/a.txt', '@k1/sub'), '@k1/sub/a.txt');
+  assert.deepEqual(await lib.copy(['@k1/sub/a.txt'], '@k1/sub'), ['@k1/sub/a (2).txt']);
+  const p = await lib.properties('@k1'); assert.deepEqual([p.files, p.folders, p.size], [3, 1, 3]);
+});
+
+test('web searches use the chosen address and Brave when it is there', () => {
+  const web = require('../electron/web');
+  assert.equal(web.searchUrl({ engine: 'google' }, 'sword designs & more'), 'https://www.google.com/search?q=sword%20designs%20%26%20more');
+  assert.equal(web.searchUrl({ engine: 'custom', engineUrl: 'https://a.b/?x=%s&y=1' }, 'hi'), 'https://a.b/?x=hi&y=1');
+  assert.throws(() => web.searchUrl({ engine: 'custom', engineUrl: 'file:///c:/x' }, 'hi'), /https/);
+  const found = web.browsers({ ProgramFiles: '/pf', LOCALAPPDATA: '/la' }, (p) => /brave|msedge/.test(p));
+  assert.deepEqual(found.map((b) => b.id), ['brave', 'edge']);
+  assert.match(web.pickBrowser('auto', found), /brave\.exe$/); assert.equal(web.pickBrowser('auto', []), null); assert.equal(web.pickBrowser('default', found), null);
+});
+
+test('saved settings from an older version keep their values and gain the new ones', () => {
+  const { mergeSettings, mergeTabs } = require('../electron/store');
+  const s = mergeSettings({ name: 'Sam', files: { view: 'list' }, junk: 1 });
+  assert.equal(s.name, 'Sam'); assert.equal(s.files.view, 'list'); assert.equal(s.files.ext, true); assert.equal(s.junk, undefined);
+  assert.deepEqual(mergeTabs([{ id: 'zz', type: 'board' }]).map((t) => t.id), ['home', 'apps', 'files', 'pc', 'gallery', 'docs', 'zz']);
+});

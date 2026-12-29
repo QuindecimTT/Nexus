@@ -196,7 +196,9 @@ class Library {
       await Promise.all(items.map(async (d) => {
         if (d.isSymbolicLink()) return;
         if (d.isDirectory()) { folders++; stack.push(path.join(dir, d.name)); return; }
-        files++; size += (await fsp.stat(path.join(dir, d.name)).catch(() => ({ size: 0 }))).size;
+        files++;
+        const one = await fsp.stat(path.join(dir, d.name)).catch(() => ({ size: 0 })); // awaited first, so parallel reads cannot overwrite each other's total
+        size += one.size;
       }));
     }
     return { path: p, name: path.basename(p) || p, dir: st.isDirectory(), size, files, folders, partial, created: st.birthtimeMs, modified: st.mtimeMs, opened: st.atimeMs };

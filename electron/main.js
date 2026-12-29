@@ -1,13 +1,14 @@
-const { app, BrowserWindow, ipcMain, protocol, net, shell, dialog, screen, globalShortcut, Tray, Menu, nativeImage, desktopCapturer, session } = require('electron');
+const { app, BrowserWindow, ipcMain, protocol, net, shell, dialog, screen, globalShortcut, powerMonitor, Tray, Menu, nativeImage, desktopCapturer, session } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const fsp = fs.promises;
 const os = require('os');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const { Readable } = require('stream');
-const { Store } = require('./store');
-const { Library, kindOf, extOf, safeName, docHtml } = require('./library');
+const { Store, DEFAULTS, mergeSettings, mergeTabs } = require('./store');
+const web = require('./web');
+const { Library, kindOf, extOf, safeName, uniquePath, docHtml } = require('./library');
 const { SearchIndex } = require('./search');
 const { Updater, PAGE } = require('./updates');
 const win32 = require('./win32');
@@ -23,7 +24,8 @@ else app.whenReady().then(start);
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'nexus', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
-let onFlushed = null, updater;
+let page = 'home', onFlushed = null, updater, reallyQuit = false;
+const quitNexus = () => { reallyQuit = true; mainWin.close(); };
 let store, lib, tray, mainWin, barWin, quitting = false;
 const index = new SearchIndex();
 const dataDir = (...p) => path.join(app.getPath('userData'), ...p);
@@ -36,6 +38,8 @@ async function start() {
   fs.mkdirSync(dataDir('icons'), { recursive: true });
   fs.mkdirSync(dataDir('thumbs'), { recursive: true });
   lib = new Library(TEST ? path.join(TEST, 'library') : path.join(app.getPath('home'), 'Nexus Library'));
+  lib.synced = store.data.synced;
+  lib.discard = (p) => shell.trashItem(p);
   if (!store.data.settings.searchFolders) {
     const dirs = TEST ? [] : ['desktop', 'documents', 'downloads', 'pictures'].map((d) => { try { return app.getPath(d); } catch { return null; } });
     store.data.settings.searchFolders = [...new Set(dirs.filter(Boolean))];
@@ -46,7 +50,7 @@ async function start() {
   updater = new Updater({ version: app.getVersion(), dir: dataDir('update'), fetch: (u, o) => net.fetch(u, o), onChange: (s) => broadcast('update', s), ...(fake && { api: fake, downloads: fake }) });
 
   protocol.handle('nexus', serve);
-  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(['pointerLock', 'keyboardLock', 'fullscreen'].includes(perm)));
+  session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(['pointerLock', 'keyboardLock', 'fullscreen', 'clipboard-sanitized-write'].includes(perm)));
   Menu.setApplicationMenu(null);
 
   const hidden = process.argv.includes('--sidebar') || store.data.settings.startIn === 'sidebar';
@@ -55,14 +59,39 @@ async function start() {
   if (hidden) showSidebar();
   createTray();
 
-  globalShortcut.register('Control+Alt+Space', () => { if (!freeze.on) (mainWin.isVisible() && mainWin.isFocused() ? showSidebar() : showMain()); });
-  globalShortcut.register('Control+Alt+L', () => { if (!freeze.on) requestFreeze(); });
+  registerKeys();
+  colorIcons();
+  setInterval(freezeWhenIdle, 15000);
+  if (store.data.settings.updateOnStart && !TEST) setTimeout(() => updater.check(), 8000);
 
   watchLibrary();
   reindex();
   setInterval(reindex, 10 * 60 * 1000);
   screen.on('display-metrics-changed', placeSidebar);
   screen.on('display-removed', placeSidebar);
+}
+
+const KEY_ACTIONS = {
+  toggle: () => (mainWin.isVisible() && mainWin.isFocused() ? showSidebar() : showMain()),
+  freeze: () => requestFreeze(),
+};
+/** Returns the shortcuts Windows refused because another program has them. */
+function registerKeys() {
+  globalShortcut.unregisterAll();
+  const failed = [];
+  for (const [name, fn] of Object.entries(KEY_ACTIONS)) {
+    const accel = store.data.settings.keys[name];
+    if (!accel) continue;
+    let ok = false;
+    try { ok = globalShortcut.register(accel, () => { if (!freeze.on) fn(); }); } catch {}
+    if (!ok) failed.push(name);
+  }
+  return failed;
+}
+
+function freezeWhenIdle() {
+  const min = store.data.settings.freezeIdle;
+  if (min && store.data.pin && !freeze.on && powerMonitor.getSystemIdleTime() >= min * 60) requestFreeze();
 }
 
 app.on('second-instance', () => { if (!freeze.on && mainWin) showMain(); });
@@ -91,8 +120,11 @@ function createMain(show) {
   mainWin.loadURL(page('main'));
   mainWin.once('ready-to-show', () => { setFull(true); if (show) mainWin.show(); });
   let flushed = false;
+  mainWin.webContents.on('did-finish-load', () => mainWin.webContents.setZoomFactor(store.data.settings.textSize));
   mainWin.on('close', (e) => {
     if (freeze.on && !freeze.sessionEnding) return e.preventDefault();
+    const how = store.data.settings.onClose;
+    if (how !== 'quit' && !quitting && !reallyQuit) { e.preventDefault(); send(mainWin, 'flush'); return how === 'sidebar' ? showSidebar() : mainWin.hide(); }
     if (flushed || mainWin.webContents.isCrashed()) return;
     // Let the editor save its last words before the window goes away.
     e.preventDefault();
@@ -148,14 +180,15 @@ function createSidebar() {
   });
   guard(barWin);
   barWin.loadURL(page('sidebar'));
-  barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) mainWin.close(); } });
+  barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) quitNexus(); } });
   barWin.on('show', () => { clearInterval(barPoll); barPoll = setInterval(pollBar, 60); });
   barWin.on('hide', () => { clearInterval(barPoll); barHover = false; send(barWin, 'hover', false); });
 }
 
 function placeSidebar() {
   if (!barWin || barWin.isDestroyed()) return;
-  const a = screen.getPrimaryDisplay().workArea;
+  const want = store.data.settings.sidebarDisplay;
+  const a = (screen.getAllDisplays().find((d) => String(d.id) === String(want)) || screen.getPrimaryDisplay()).workArea;
   const right = store.data.settings.sidebarSide === 'right';
   barWin.setBounds({ x: right ? a.x + a.width - BAR.win : a.x, y: a.y, width: BAR.win, height: a.height });
   raiseSidebar();
@@ -171,7 +204,7 @@ function raiseSidebar() {
 function pollBar() {
   if (++pollBar.n % 16 === 0) raiseSidebar();
   const c = screen.getCursorScreenPoint(), b = barWin.getBounds();
-  const w = (barHover || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
+  const w = ((barHover && store.data.settings.sidebarHover) || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
   const x = store.data.settings.sidebarSide === 'right' ? b.x + b.width - c.x : c.x - b.x;
   const over = (x >= 0 && x <= w && c.y >= b.y && c.y <= b.y + b.height) || barHold;
   if (over === barHover && pollBar.applied) return;
@@ -206,7 +239,7 @@ function createTray() {
     { label: 'Shrink to sidebar', click: unless(showSidebar) },
     { label: 'Freeze screen', click: unless(requestFreeze) },
     { type: 'separator' },
-    { label: 'Quit Nexus', click: unless(() => mainWin.close()) },
+    { label: 'Quit Nexus', click: unless(quitNexus) },
   ]));
   tray.on('click', unless(() => showMain()));
 }
@@ -372,6 +405,15 @@ async function thumb(abs) {
 
 // ───────────────────────── library watching and search index
 
+// The folder being looked at under This PC is watched, so changes made in Explorer show up at once.
+let viewWatch = null;
+function watchView(rel) {
+  viewWatch?.close(); viewWatch = null;
+  if (!String(rel).startsWith('@')) return;
+  let t;
+  try { viewWatch = fs.watch(lib.abs(rel), () => { clearTimeout(t); t = setTimeout(() => broadcast('library'), 250); }).on('error', () => {}); } catch {}
+}
+
 let watchTimer, indexTimer;
 function libraryChanged() {
   clearTimeout(watchTimer);
@@ -392,7 +434,8 @@ function reindex() {
     { root: lib.root, source: 'library' },
     ...startMenus().map((root) => ({ root, source: 'programs' })),
     ...store.data.settings.searchFolders.map((root) => ({ root, source: 'computer' })),
-  ]).then((done) => done && broadcast('indexed', index.entries.length)).catch(console.error);
+    ...store.data.synced.map((s) => ({ root: s.path, source: 'computer' })),
+  ], { content: store.data.settings.searchContent }).then((done) => done && broadcast('indexed', index.entries.length)).catch(console.error);
 }
 
 // ───────────────────────── programs
@@ -413,6 +456,27 @@ async function autoIcon(target) {
   return name;
 }
 
+/** The strongest color in an icon, so its glow can match. */
+function iconColor(name) {
+  try {
+    const img = nativeImage.createFromPath(dataDir('icons', name));
+    if (img.isEmpty()) return null;
+    const px = img.resize({ width: 24, height: 24 }).toBitmap();
+    let R = 0, G = 0, B = 0, W = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      const [b, g, r, a] = [px[i], px[i + 1], px[i + 2], px[i + 3]], hi = Math.max(r, g, b), w = ((hi - Math.min(r, g, b)) / 255) ** 2 * (a / 255);
+      R += r * w; G += g * w; B += b * w; W += w;
+    }
+    if (W < 4) return null; // a grey or white icon has no color of its own
+    const top = Math.max(R, G, B) / 245;
+    return '#' + [R, G, B].map((v) => Math.min(255, Math.round(v / top)).toString(16).padStart(2, '0')).join('');
+  } catch { return null; }
+}
+function colorIcons() {
+  const todo = store.data.apps.filter((a) => a.color === undefined);
+  if (todo.length) store.update(() => todo.forEach((a) => { a.color = (a.icon || a.auto) ? iconColor(a.icon || a.auto) : null; }));
+}
+
 async function takeIcon(src) {
   if (!src || kindOf(src) !== 'image') throw new Error('Choose an image file for the icon.');
   const name = `own-${id()}.${extOf(src)}`;
@@ -424,6 +488,7 @@ async function takeIcon(src) {
 const splitArgs = (s) => (s.match(/"[^"]*"|\S+/g) || []).map((a) => a.replace(/"/g, ''));
 
 async function open(target, args = '') {
+  if (/^https?:\/\//i.test(target)) return openWeb(target);
   if (isUrl(target)) return shell.openExternal(target);
   if (!fs.existsSync(target)) throw new Error('That file is no longer where it was: ' + target);
   if (args.trim() && /\.exe$/i.test(target)) {
@@ -437,7 +502,22 @@ async function open(target, args = '') {
   if (err) throw new Error(err);
 }
 
+/** Open a web address in the chosen browser. */
+async function openWeb(url) {
+  if (!/^https?:\/\//i.test(url)) throw new Error('That is not a web address.');
+  const exe = web.pickBrowser(store.data.settings.browser, web.browsers());
+  if (TEST) { global.nexusTest.opened = { url, exe }; return; }
+  if (exe && fs.existsSync(exe)) { spawn(exe, [url], { detached: true, stdio: 'ignore' }).on('error', () => shell.openExternal(url)).unref(); return; }
+  await shell.openExternal(url);
+}
+
+function countDay() {
+  const d = new Date(), key = [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  store.update((s) => { s.days[key] = (s.days[key] || 0) + 1; for (const k of Object.keys(s.days).sort().slice(0, -60)) delete s.days[k]; });
+}
+
 function remember(item) {
+  countDay();
   store.update((d) => { d.recents = [{ ...item, at: Date.now() }, ...d.recents.filter((r) => (r.rel ?? r.path) !== (item.rel ?? item.path))].slice(0, 30); });
 }
 /** Keep pins and recents pointing at things that were renamed or moved. */
@@ -470,7 +550,9 @@ function cpuLoad() {
 
 const api = {
   state: () => store.view(),
-  info: () => ({ library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
+  atPage: (p) => { page = String(p); send(barWin, 'page', page); },
+  peek: async (rel) => { const f = await fsp.open(lib.abs(rel)); try { const b = Buffer.alloc(6000); const { bytesRead } = await f.read(b, 0, 6000, 0); const t = b.subarray(0, bytesRead); return t.includes(0) ? null : t.toString('utf8'); } finally { await f.close(); } },
+  info: () => ({ page, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
   system: async () => {
     const d = await fsp.statfs(lib.root);
     return { cpu: cpuLoad(), mem: 1 - os.freemem() / os.totalmem(), memTotal: os.totalmem(), disk: 1 - d.bavail / d.blocks, diskFree: d.bavail * d.bsize, up: os.uptime() };
@@ -488,15 +570,115 @@ const api = {
 
   // settings
   settings: (patch) => {
-    const allowed = ['name', 'accent', 'clock24', 'sidebarSide', 'sidebarOnTop', 'startIn', 'launchAtLogin', 'keepZips', 'freezeStyle', 'paper'];
-    store.update((d) => { for (const k of allowed) if (k in patch) d.settings[k] = patch[k]; });
-    if ('launchAtLogin' in patch && app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!patch.launchAtLogin });
-    if ('sidebarSide' in patch || 'sidebarOnTop' in patch) placeSidebar();
+    const before = store.data.settings, clean = {};
+    for (const [k, v] of Object.entries(patch)) {
+      const base = DEFAULTS.settings[k];
+      if (!(k in DEFAULTS.settings) || k === 'searchFolders' || typeof v !== typeof base) continue;
+      clean[k] = base && typeof base === 'object' ? { ...before[k], ...Object.fromEntries(Object.entries(v).filter(([n, x]) => n in base && typeof x === typeof base[n])) } : v;
+    }
+    store.update((d) => { d.settings = { ...d.settings, ...clean }; });
+    const now = store.data.settings, has = (...ks) => ks.some((k) => k in clean);
+    if (has('launchAtLogin') && app.isPackaged) app.setLoginItemSettings({ openAtLogin: now.launchAtLogin });
+    if (has('sidebarSide', 'sidebarOnTop', 'sidebarDisplay')) placeSidebar();
+    if (has('textSize')) mainWin.webContents.setZoomFactor(now.textSize);
+    if (has('searchContent')) reindex();
+    if (has('keys')) {
+      const failed = registerKeys();
+      if (failed.length) { store.update((d) => { d.settings.keys = before.keys; }); registerKeys(); throw new Error('Another program already uses that shortcut, or Windows does not allow it. Try a different one.'); }
+    }
   },
+  displays: () => { const main = screen.getPrimaryDisplay().id; return screen.getAllDisplays().map((d, i) => ({ id: String(d.id), name: `${d.label || 'Screen ' + (i + 1)}${d.id === main ? ' (main)' : ''}` })); },
+  setWallpaper: async (clear) => {
+    if (clear) return store.update((d) => { d.settings.wallpaper = ''; });
+    const f = await api.pickIcon();
+    if (f) store.update((d) => { d.settings.wallpaper = f; });
+  },
+  storage: async () => {
+    const kinds = {};
+    for (const f of await lib.walk()) { const k = kinds[f.kind] ||= { size: 0, count: 0 }; k.size += f.size; k.count++; }
+    const cache = (await Promise.all((await fsp.readdir(dataDir('thumbs'))).map((n) => fsp.stat(dataDir('thumbs', n)).then((x) => x.size, () => 0)))).reduce((a, b) => a + b, 0);
+    return { kinds, cache };
+  },
+  clearCache: async () => { for (const n of await fsp.readdir(dataDir('thumbs'))) await fsp.rm(dataDir('thumbs', n), { force: true }); },
+  backup: async () => {
+    const { pin, recents, ...rest } = store.data;
+    const icons = {};
+    for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), rest.settings.wallpaper].filter(Boolean))) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => '');
+    const file = TEST ? path.join(TEST, 'backup.json') : (await dialog.showSaveDialog(mainWin, { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
+    if (!file) return null;
+    await fsp.writeFile(file, JSON.stringify({ nexusBackup: 1, ...rest, icons }));
+    return file;
+  },
+  restore: async () => {
+    const [file] = TEST ? [path.join(TEST, 'backup.json')] : await pick({ properties: ['openFile'], filters: [{ name: 'Nexus backup', extensions: ['json'] }] });
+    if (!file) return false;
+    let b; try { b = JSON.parse(await fsp.readFile(file, 'utf8')); } catch {}
+    if (b?.nexusBackup !== 1) throw new Error('That is not a Nexus backup.');
+    for (const [n, data] of Object.entries(b.icons || {})) if (/^(auto|own)-[a-f0-9]+\.\w+$/.test(n) && data) await fsp.writeFile(dataDir('icons', n), Buffer.from(data, 'base64'));
+    const list = (v) => (Array.isArray(v) ? v : []);
+    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'pins', 'tasks']) d[k] = list(b[k]); });
+    lib.synced = store.data.synced;
+    registerKeys(); placeSidebar(); reindex();
+    return true;
+  },
+  resetSettings: () => { store.update((d) => { d.settings = { ...structuredClone(DEFAULTS.settings), name: d.settings.name, searchFolders: d.settings.searchFolders }; }); registerKeys(); placeSidebar(); mainWin.webContents.setZoomFactor(1); },
+
+  // sidebar tabs
+  saveTab: (t) => {
+    const prev = store.data.tabs.find((x) => x.id === t.id), type = prev?.type || t.type;
+    if (!['page', 'board', 'folder', 'link', 'program'].includes(type)) throw new Error('Choose what the tab should open.');
+    const name = String(t.name || '').trim().slice(0, 40), target = String(t.target || '').trim();
+    if (type !== 'page' && !name) throw new Error('Give the tab a name.');
+    if (['folder', 'link', 'program'].includes(type) && !target) throw new Error('Choose what the tab should open.');
+    if (type === 'link' && !/^https?:\/\//i.test(target)) throw new Error('A web address has to start with https://.');
+    const item = { id: prev?.id || id(), type, name, glyph: String(t.glyph || ''), icon: t.icon || '', target, hidden: !!t.hidden };
+    store.update((d) => { const i = d.tabs.findIndex((x) => x.id === item.id); if (i >= 0) d.tabs[i] = item; else d.tabs.push(item); });
+    return item;
+  },
+  removeTab: (tabId) => store.update((d) => {
+    d.tabs = d.tabs.filter((x) => x.id !== tabId || x.type === 'page');
+    d.apps.forEach((a) => { if (a.page === tabId) a.page = ''; }); // icons on a removed page go back to Programs
+  }),
+  orderTabs: (ids) => store.update((d) => { d.tabs.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); }),
+  openTab: async (tabId) => { const t = store.data.tabs.find((x) => x.id === tabId); if (t.type === 'link') return openWeb(t.target); await open(t.target); countDay(); },
+
   addSearchFolder: async () => {
     const [dir] = await pick({ properties: ['openDirectory'], title: 'Choose a folder to include in search' });
     if (dir) { store.update((d) => { d.settings.searchFolders = [...new Set([...d.settings.searchFolders, dir])]; }); reindex(); }
   },
+  // folders of this computer
+  places: async () => {
+    const known = ['desktop', 'documents', 'downloads', 'pictures', 'music', 'videos'].map((k) => { try { return { name: k[0].toUpperCase() + k.slice(1), path: app.getPath(k) }; } catch { return null; } });
+    const drives = process.platform !== 'win32' ? [{ name: 'Computer', path: '/' }] : (await Promise.all([...'CDEFGHIJKLMNOPQRSTUVWXYZ'].map((l) => Promise.race([
+      fsp.statfs(l + ':\\').then((s) => ({ name: `${l}: drive`, path: l + ':\\', free: s.bavail * s.bsize, total: s.blocks * s.bsize }), () => null), new Promise((ok) => setTimeout(ok, 700, null))])))).filter((d) => d && d.total);
+    return { drives, folders: known.filter((k) => k && fs.existsSync(k.path)) };
+  },
+  syncFolders: async (paths) => {
+    const list = paths || await pick({ properties: ['openDirectory', 'multiSelections'], title: 'Choose folders to show in Nexus' });
+    const add = list.map((p) => path.resolve(p)).filter((p) => fs.statSync(p).isDirectory() && !store.data.synced.some((x) => path.resolve(x.path).toLowerCase() === p.toLowerCase()));
+    store.update((d) => { for (const p of add) d.synced.push({ id: id(), name: path.basename(p) || `${p.replace(/[\\/]+$/, '') || 'Computer'} drive`, path: p }); });
+    lib.synced = store.data.synced;
+    if (add.length) reindex();
+    return add.length;
+  },
+  unsyncFolder: (sid) => { store.update((d) => { d.synced = d.synced.filter((x) => x.id !== sid); d.pins = d.pins.filter((x) => !x.startsWith('@' + sid)); d.recents = d.recents.filter((x) => !x.rel?.startsWith('@' + sid)); }); lib.synced = store.data.synced; reindex(); },
+  renameSynced: (sid, name) => store.update((d) => { const s = d.synced.find((x) => x.id === sid); if (s && name.trim()) s.name = name.trim().slice(0, 60); }),
+  watchView: (rel) => watchView(rel),
+  copy: async (rels, dest) => lib.copy(rels, dest),
+  newFile: (rel, name) => lib.newFile(rel, name),
+  properties: (rel) => lib.properties(rel),
+  realPath: (rel) => lib.abs(rel),
+  openWith: (rel) => { if (process.platform === 'win32') spawn('rundll32.exe', ['shell32.dll,OpenAs_RunDLL', lib.abs(rel)], { detached: true, stdio: 'ignore' }).unref(); },
+  terminal: (rel) => { if (process.platform === 'win32') spawn('cmd.exe', ['/c', 'start', 'cmd.exe'], { cwd: lib.abs(rel), detached: true, stdio: 'ignore', windowsHide: true }).unref(); },
+  zip: async (rels, dest) => {
+    const dir = path.dirname(lib.abs(rels[0]));
+    if (rels.some((r) => path.dirname(lib.abs(r)) !== dir)) throw new Error('Select things from one folder to zip them together.');
+    const out = await uniquePath(path.join(lib.abs(dest), (rels.length === 1 ? path.parse(lib.abs(rels[0])).name : path.basename(dir) || 'Archive') + '.zip'));
+    // Windows ships a tar that writes .zip files.
+    await new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', out, ...rels.map((r) => './' + path.basename(lib.abs(r)))], { cwd: dir, windowsHide: true, maxBuffer: 1e7 }, (e) => (e ? no(new Error('Windows could not make the .zip.')) : ok())));
+    return lib.rel(out);
+  },
+
   removeSearchFolder: (dir) => { store.update((d) => { d.settings.searchFolders = d.settings.searchFolders.filter((x) => x !== dir); }); reindex(); },
 
   // updates
@@ -508,7 +690,7 @@ const api = {
     if (TEST) return file;
     const err = await shell.openPath(file);
     if (err) throw new Error(err);
-    setTimeout(() => mainWin.close(), 400); // the installer cannot replace Nexus while it is open
+    setTimeout(quitNexus, 400); // the installer cannot replace Nexus while it is open
   },
 
   // freeze
@@ -545,17 +727,21 @@ const api = {
     if (!isUrl(target) && !fs.existsSync(target)) throw new Error('Nothing was found at that location.');
     const prev = store.data.apps.find((x) => x.id === a.id);
     const auto = prev && prev.target === target && prev.auto ? prev.auto : a.auto || await autoIcon(target);
-    const item = { id: prev?.id || id(), name, target, args: String(a.args || ''), icon: a.icon || null, auto, launches: prev?.launches || 0, last: prev?.last || 0 };
+    const item = { id: prev?.id || id(), name, target, args: String(a.args || ''), page: a.page || prev?.page || '', icon: a.icon || null, auto, color: (a.icon || auto) ? iconColor(a.icon || auto) : null, launches: prev?.launches || 0, last: prev?.last || 0 };
     store.update((d) => { const i = d.apps.findIndex((x) => x.id === item.id); if (i >= 0) d.apps[i] = item; else d.apps.push(item); });
     return item;
   },
   removeApp: (appId) => store.update((d) => { d.apps = d.apps.filter((x) => x.id !== appId); }),
-  orderApps: (ids) => store.update((d) => { d.apps.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)); }),
+  // Only the icons that were named change places, so sorting one page leaves the others alone.
+  orderApps: (ids) => store.update((d) => { const next = ids.map((x) => d.apps.find((a) => a.id === x)).filter(Boolean); d.apps = d.apps.map((a) => (ids.includes(a.id) ? next.shift() : a)); }),
   launch: async (appId) => {
     const a = store.data.apps.find((x) => x.id === appId);
     if (!a) throw new Error('That icon no longer exists.');
     await open(a.target, a.args);
     store.update(() => { a.launches++; a.last = Date.now(); });
+    countDay();
+    const then = store.data.settings.afterLaunch;
+    if (then !== 'stay' && mainWin.isVisible()) setTimeout(() => (then === 'sidebar' ? showSidebar() : mainWin.minimize()), 500);
   },
 
   // files
@@ -564,7 +750,8 @@ const api = {
   rename: async (rel, name) => { const to = await lib.rename(rel, name); repoint(rel, to); return to; },
   move: async (rels, dest) => { for (const r of rels) repoint(r, await lib.move(r, dest)); },
   trash: async (rels) => {
-    for (const r of rels) { const p = lib.abs(r); if (p === lib.root) throw new Error('The library itself cannot be deleted.'); await shell.trashItem(p); }
+    const all = rels.map((r) => lib.guard(lib.abs(r)));
+    for (const p of all) await shell.trashItem(p);
     const gone = (x) => x && rels.some((r) => x === r || x.startsWith(r + '/'));
     store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.recents = d.recents.filter((x) => !gone(x.rel)); });
   },
@@ -573,7 +760,7 @@ const api = {
   openFile: async (rel) => { await open(lib.abs(rel)); remember({ rel, name: path.posix.basename(rel), kind: kindOf(rel) }); },
   openExternalPath: async (p) => { await open(p); remember({ path: p, name: path.basename(p), kind: fs.statSync(p).isDirectory() ? 'folder' : kindOf(p) }); },
   remember: (rel, kind) => remember({ rel, name: path.posix.basename(rel), kind }),
-  relOf: (abs) => (lib.contains(abs) ? lib.rel(abs) : null),
+  relOf: (abs) => lib.rel(abs),
   togglePin: (rel) => store.update((d) => { d.pins = d.pins.includes(rel) ? d.pins.filter((x) => x !== rel) : [rel, ...d.pins]; }),
   pinned: async () => (await Promise.all(store.data.pins.map((r) => lib.entry(lib.abs(r)).catch(() => null)))).filter(Boolean),
   pickFiles: (kind) => pick({ properties: ['openFile', 'multiSelections'], filters: kind === 'photos' ? [{ name: 'Images and .zip', extensions: ['zip', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif', 'svg', 'jfif'] }] : [] }),
@@ -582,7 +769,7 @@ const api = {
 
   // gallery
   albums: () => lib.albums(),
-  album: (rel) => lib.album(rel),
+  album: (rel) => lib.album(rel, store.data.settings.numbering),
   latestPhotos: async (n) => (await lib.walk()).filter((f) => f.kind === 'image').sort((a, b) => b.mtime - a.mtime).slice(0, n),
   importPhotos: async (paths, dest) => {
     const zips = paths.filter((p) => /\.zip$/i.test(p)), rest = paths.filter((p) => !/\.zip$/i.test(p));
@@ -632,7 +819,8 @@ const api = {
     return { hits: index.query(String(q), [...apps, ...tasks]), building: index.building };
   },
   openHit: async (p) => { await open(p); },
-  webSearch: (q) => shell.openExternal('https://www.google.com/search?q=' + encodeURIComponent(q)),
+  webSearch: (q, engine) => { countDay(); return openWeb(web.searchUrl(store.data.settings, q, engine)); },
+  pickBrowser: async () => { const [f] = await pick({ properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }] }); if (f) store.update((d) => { d.settings.browser = f; }); },
   tasks: (tasks) => store.update((d) => { d.tasks = tasks.slice(0, 500).map((t) => ({ id: t.id || id(), text: String(t.text).slice(0, 500), done: !!t.done })); }),
 };
 
