@@ -5,8 +5,15 @@ export function Btn({ icon: I, children, kind = '', ...p }) {
   return <button type="button" className={`btn ${kind}${children ? '' : ' only'}`} {...p}>{I && <I size={16} strokeWidth={1.8} aria-hidden />}{children}</button>;
 }
 
+/** Give the keyboard back to whatever had it when a dialog or menu goes away. */
+function useReturnFocus() {
+  const was = useRef(document.activeElement);
+  useEffect(() => () => { const el = was.current; setTimeout(() => { const to = el?.isConnected && el !== document.body ? el : document.querySelector('.page[tabindex]'); if (to && (document.activeElement === document.body || !document.activeElement)) to.focus({ preventScroll: true }); }, 0); }, []);
+}
+
 export function Modal({ title, onClose, children, width = 480 }) {
   const ref = useRef();
+  useReturnFocus();
   useEffect(() => { const d = ref.current; if (!d.open) d.showModal(); }, []);
   return (
     <dialog ref={ref} className="modal" style={{ width }} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === ref.current && onClose()}>
@@ -45,6 +52,7 @@ export function Confirm({ title, text, ok, onDone, onClose }) {
 /** Right-click menu. items: [label, Icon, action, danger?] or null for a divider. */
 export function MenuAt({ x, y, items, onClose }) {
   const ref = useRef();
+  useReturnFocus();
   const [pos, set] = useState({ left: x, top: y });
   useLayoutEffect(() => {
     const r = ref.current.getBoundingClientRect();
@@ -72,6 +80,15 @@ export function Seg({ value, options, onChange, label }) {
 }
 export function Switch({ on, onChange, label }) {
   return <button type="button" role="switch" aria-checked={on} aria-label={label} className="switch" onClick={() => onChange(!on)}><i /></button>;
+}
+
+export function Slider({ value, min, max, step = 1, onChange, label, show }) {
+  const [v, set] = useState(value);
+  useEffect(() => { set(value); }, [value]);
+  return <span className="slider"><input type="range" min={min} max={max} step={step} value={v} aria-label={label} style={{ '--at': `${(v - min) / (max - min) * 100}%` }} onChange={(e) => { set(+e.target.value); onChange(+e.target.value); }} /><em>{show ? show(v) : v}</em></span>;
+}
+export function Pick({ value, options, onChange, label }) {
+  return <label className="select"><select value={value} aria-label={label} onChange={(e) => onChange(e.target.value)}>{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>;
 }
 
 export function Empty({ icon: I, title, children, actions }) {

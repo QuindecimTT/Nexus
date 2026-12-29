@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, FilePlus2, Images, Pin, Plus, Snowflake, Upload, X, PanelLeftClose, FolderInput } from 'lucide-react';
-import { AppArt, KindIcon, ago, bytes, call, docTitle, longDate, nx, thumb, timeParts, useClock, useLoad, useNexus } from './lib.jsx';
+import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Snowflake, Upload, X } from 'lucide-react';
+import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
+import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
 
 // Where icons sit: [ring, angle]. Filled nearest first, alternating sides.
@@ -12,41 +13,47 @@ function greeting(h) { return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h <
 
 function Orbit() {
   const { state, launch, editApp, searchRef, go } = useNexus();
-  const now = useClock();
+  const now = useClock(), s = state.settings;
   const ref = useRef();
   const [box, setBox] = useState(null);
   const [openMenu, menu] = useAppMenu();
-  useLayoutEffect(() => { const o = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height })); o.observe(ref.current); return () => o.disconnect(); }, []);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const place = () => { const r = el.getBoundingClientRect(); stage.ring = { x: r.left + r.width / 2, y: r.top + r.height / 2, r: Math.min(r.height * .41, r.width * .3) }; };
+    const o = new ResizeObserver(([e]) => { setBox({ w: e.contentRect.width, h: e.contentRect.height }); place(); });
+    o.observe(el); const home = el.closest('.home'); home.addEventListener('scroll', place); const t = setTimeout(place, 420);
+    return () => { o.disconnect(); clearTimeout(t); home.removeEventListener('scroll', place); stage.ring = null; };
+  }, []);
   const drift = (e) => { const r = ref.current.getBoundingClientRect(); ref.current.style.setProperty('--px', ((e.clientX - r.left) / r.width - .5).toFixed(3)); ref.current.style.setProperty('--py', ((e.clientY - r.top) / r.height - .5).toFixed(3)); };
 
-  const { h, m, ap } = timeParts(now, state.settings.clock24);
+  const { h, m, s: sec, ap } = timeParts(now, s.clock24);
   const W = box?.w || 1200, H = box?.h || 560;
-  const icon = Math.max(46, Math.min(68, H * .115));
+  const icon = Math.max(46, Math.min(74, H * .108, W * .068) * (H > 560 ? s.home.iconSize : Math.min(1, s.home.iconSize)));
   const ryMax = H / 2 - icon * .82;
   const rings = [1, 2, 3].map((i) => ({ rx: W * RX[i], ry: ryMax * RY[i] }));
   const seat = (i) => { const [r, d] = SEATS[i], a = d * Math.PI / 180; return { left: W / 2 + rings[r - 1].rx * Math.cos(a), top: H / 2 + rings[r - 1].ry * Math.sin(a), '--i': i }; };
-  const over = state.apps.length > SEATS.length;
-  const shown = state.apps.slice(0, over ? SEATS.length - 1 : SEATS.length);
-  const ghosts = state.apps.length ? Math.min(1, SEATS.length - shown.length) : 6;
+  const apps = state.apps.filter((a) => !a.page), over = apps.length > SEATS.length;
+  const shown = apps.slice(0, over ? SEATS.length - 1 : SEATS.length);
+  const ghosts = apps.length ? Math.min(1, SEATS.length - shown.length) : 6;
 
   return (
-    <section className="orbit" ref={ref} onMouseMove={drift} style={{ '--H': H + 'px' }}>
+    <section className={'orbit' + (s.home.float ? ' float' : '')} ref={ref} onMouseMove={drift} style={{ '--H': H + 'px', '--W': W + 'px' }}>
       {box && <svg className="rings" width={W} height={H} aria-hidden>
-        <defs><linearGradient id="ring" x1="0" x2="1"><stop offset="0" stopColor="var(--accent)" stopOpacity=".55" /><stop offset=".5" stopColor="#fff" stopOpacity=".05" /><stop offset="1" stopColor="var(--accent)" stopOpacity=".55" /></linearGradient></defs>
-        {rings.map((r, i) => { const d = `M${W / 2 - r.rx},${H / 2}a${r.rx},${r.ry} 0 1,1 ${2 * r.rx},0a${r.rx},${r.ry} 0 1,1 ${-2 * r.rx},0`; return (
-          <g key={i} className={'ring r' + i}><path d={d} stroke="url(#ring)" fill="none" strokeDasharray={i === 0 ? '1 7' : undefined} strokeLinecap="round" />
-            <circle r={i === 1 ? 3 : 2.2} className="mote"><animateMotion dur={`${46 + i * 22}s`} repeatCount="indefinite" path={d} keyPoints={i % 2 ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle></g>); })}
+        <defs><linearGradient id="ring" x1="0" x2="1"><stop offset="0" stopColor="var(--c1)" stopOpacity=".5" /><stop offset=".5" stopColor="#fff" stopOpacity=".07" /><stop offset="1" stopColor="var(--c2)" stopOpacity=".5" /></linearGradient></defs>
+        {rings.slice(1).map((r, i) => { const d = `M${W / 2 - r.rx},${H / 2}a${r.rx},${r.ry} 0 1,1 ${2 * r.rx},0a${r.rx},${r.ry} 0 1,1 ${-2 * r.rx},0`; return (
+          <g key={i} className="ring"><path d={d} stroke="url(#ring)" fill="none" />
+            {s.motion !== 'off' && [0, .5].map((o) => <circle key={o} r={i ? 2.4 : 3} className="mote" style={{ fill: `var(--c${i * 2 + (o ? 2 : 1)})`, color: `var(--c${i * 2 + (o ? 2 : 1)})` }}><animateMotion dur={`${46 + i * 22}s`} begin={`${-o * (46 + i * 22)}s`} repeatCount="indefinite" path={d} keyPoints={i % 2 ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle>)}</g>); })}
       </svg>}
       <div className="core">
-        <p className="greet">{greeting(now.getHours())}{state.settings.name ? `, ${state.settings.name}` : ''}{now.getHours() < 5 ? '?' : ''}</p>
-        <time className="clock">{h}<i>:</i>{m}{ap && <small>{ap}</small>}</time>
+        {s.home.greeting && <p className="greet">{greeting(now.getHours())}{s.name ? `, ${s.name}` : ''}{now.getHours() < 5 ? '?' : ''}</p>}
+        <time className="clock">{h}<i>:</i>{m}{(ap || s.seconds) && <small>{s.seconds && <span>{sec}</span>}{ap}</small>}</time>
         <p className="date">{longDate(now)}</p>
         <Search inputRef={searchRef} />
       </div>
       {box && shown.map((a, i) => (
-        <button key={a.id} className="sat" style={{ ...seat(i), '--s': icon + 'px' }} onClick={() => launch(a)} onContextMenu={(e) => openMenu(e, a)} title={a.name}><AppArt app={a} size={icon} /><span>{a.name}</span></button>
+        <button key={a.id} className="sat" style={{ ...seat(i), '--s': icon + 'px', '--c': a.color || 'var(--accent)' }} onClick={() => launch(a)} onContextMenu={(e) => openMenu(e, a)} title={a.name}><AppArt app={a} size={icon} /><span>{a.name}</span></button>
       ))}
-      {box && over && <button className="sat more" style={{ ...seat(SEATS.length - 1), '--s': icon + 'px' }} onClick={() => go({ page: 'apps' })}><span className="art" style={{ width: icon, height: icon }}>+{state.apps.length - shown.length}</span><span>All programs</span></button>}
+      {box && over && <button className="sat more" style={{ ...seat(SEATS.length - 1), '--s': icon + 'px' }} onClick={() => go({ page: 'apps' })}><span className="art" style={{ width: icon, height: icon }}>+{apps.length - shown.length}</span><span>All programs</span></button>}
       {box && !over && Array.from({ length: ghosts }, (_, k) => shown.length + k).map((i) => (
         <button key={'g' + i} className="sat ghost" style={{ ...seat(i), '--s': icon + 'px' }} onClick={() => editApp({})} aria-label="Add an icon"><span className="art" style={{ width: icon, height: icon }}><Plus size={20} strokeWidth={1.5} /></span><span>Add icon</span></button>
       ))}
@@ -55,28 +62,24 @@ function Orbit() {
   );
 }
 
-function Recent() {
-  const { state, openEntry } = useNexus();
-  const [tab, setTab] = useState('recent');
-  const [pins] = useLoad(() => call('pinned'), [state.pins]);
-  const list = tab === 'recent' ? state.recents.slice(0, 6) : (pins || []).slice(0, 6);
+function Gauge({ label, v, text, note, c }) {
+  const C = 2 * Math.PI * 34, at = Math.max(.012, Math.min(1, v || 0));
   return (
-    <section className="card recent">
-      <header><h2>Pick up again</h2><div className="tabs">{[['recent', 'Recent'], ['pinned', 'Pinned']].map(([k, t]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div></header>
-      {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path}><button onClick={() => openEntry(r)}><span className="kind"><KindIcon kind={r.kind} /></span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button></li>)}</ul>
-        : <p className="none">{tab === 'recent' ? 'Files and documents you open will wait for you here.' : 'Pin a file or folder from its right-click menu to keep it here.'}</p>}
-    </section>
+    <div className="gauge" style={{ '--c': c }} role="img" aria-label={`${label}: ${text}. ${note || ''}`}>
+      <svg viewBox="0 0 84 84" aria-hidden><circle cx="42" cy="42" r="34" className="track" /><circle cx="42" cy="42" r="34" className="fill" strokeDasharray={`${C * at} ${C}`} transform="rotate(-90 42 42)" /></svg>
+      <b>{text}</b><span>{label}</span>{note && <small>{note}</small>}
+    </div>
   );
 }
 
-function Photos() {
-  const { go } = useNexus();
-  const [pics] = useLoad(() => call('latestPhotos', 5), []);
+function System() {
+  const { state } = useNexus();
+  const [s, set] = useState(null);
+  useEffect(() => { let live = true; const f = () => !document.hidden && call('system').then((x) => live && set(x)).catch(() => {}); f(); const t = setInterval(f, 3000); return () => { live = false; clearInterval(t); }; }, []);
+  const all = state.tasks.length, done = state.tasks.filter((t) => t.done).length, pct = (v) => `${Math.round((v || 0) * 100)}%`;
   return (
-    <section className="card photos">
-      <header><h2>Latest photos</h2><button className="link" onClick={() => go({ page: 'gallery' })}>Gallery<ArrowRight size={14} /></button></header>
-      {pics?.length ? <div className={'mosaic n' + Math.min(5, pics.length)}>{pics.map((p) => <button key={p.rel} aria-label={p.name} onClick={() => go({ page: 'gallery', album: p.rel.split('/').slice(0, -1).join('/'), photo: p.rel })}><img src={thumb(p)} alt="" loading="lazy" /></button>)}</div>
-        : <button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><span>Add photos or a .zip to fill this space</span></button>}
+    <section className="card system"><header><h2>Your computer</h2></header>
+      <div className="gauges"><Gauge label="Processor" c="var(--c1)" v={s?.cpu} text={pct(s?.cpu)} /><Gauge label="Memory" c="var(--c4)" v={s?.mem} text={pct(s?.mem)} /><Gauge label="Disk" c="var(--c3)" v={s?.disk} text={pct(s?.disk)} note={s && `${bytes(s.diskFree)} free`} /><Gauge label="Tasks" c="var(--c2)" v={all ? done / all : 0} text={all ? `${done}/${all}` : '0'} note={all ? 'done' : 'none yet'} /></div>
     </section>
   );
 }
@@ -95,24 +98,73 @@ function Tasks() {
   );
 }
 
-function Computer() {
-  const { run, newDoc, go, toast } = useNexus();
-  const [s, set] = useState(null);
-  useEffect(() => { let live = true; const f = () => !document.hidden && call('system').then((x) => live && set(x)).catch(() => {}); f(); const t = setInterval(f, 3000); return () => { live = false; clearInterval(t); }; }, []);
-  const Bar = ({ label, v, note }) => <div className="meter"><span>{label}</span><i><b style={{ width: `${Math.max(2, v * 100)}%` }} className={v > .9 ? 'hot' : ''} /></i><em>{note}</em></div>;
+const keyOf = (d) => [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+function Week() {
+  const { state } = useNexus();
+  const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); return { d, n: state.days?.[keyOf(d)] || 0 }; });
+  const top = Math.max(4, ...days.map((x) => x.n)), sum = days.reduce((a, x) => a + x.n, 0);
   return (
-    <section className="card quick">
-      <div className="quick-grid">
-        <button onClick={newDoc}><FilePlus2 size={19} strokeWidth={1.6} />New document</button>
-        <button onClick={() => run(async () => { const p = await call('pickFiles'); if (p.length) { await call('import', p, 'Files'); toast(`${p.length} ${p.length === 1 ? 'file' : 'files'} added.`); go({ page: 'files', rel: 'Files' }); } })}><Upload size={19} strokeWidth={1.6} />Add files</button>
-        <button onClick={() => run(() => call('sidebar'))}><PanelLeftClose size={19} strokeWidth={1.6} />Shrink to sidebar</button>
-        <button className="freeze" onClick={() => run(() => call('freeze'))}><Snowflake size={19} strokeWidth={1.6} />Freeze screen</button>
-      </div>
-      {s && <div className="meters"><Bar label="Processor" v={s.cpu} note={`${Math.round(s.cpu * 100)}%`} /><Bar label="Memory" v={s.mem} note={`${Math.round(s.mem * 100)}%`} /><Bar label="Disk" v={s.disk} note={`${bytes(s.diskFree)} free`} /></div>}
+    <section className="card week"><header><h2>Your week</h2><span className="count">{sum} {sum === 1 ? 'thing' : 'things'} opened</span></header>
+      <div className="bars">{days.map(({ d, n }, i) => <div key={i} title={`${d.toLocaleDateString(undefined, { weekday: 'long' })}: ${n} opened`} className={i === 6 ? 'now' : ''}><i><b style={{ height: `${Math.max(n ? 8 : 0, n / top * 100)}%` }} /></i><span>{d.toLocaleDateString(undefined, { weekday: 'narrow' })}</span></div>)}</div>
+    </section>
+  );
+}
+
+function Calendar() {
+  const now = useClock(), today = keyOf(now);
+  const [off, setOff] = useState(0);
+  const first = new Date(now.getFullYear(), now.getMonth() + off, 1);
+  const cells = Array.from({ length: 42 }, (_, i) => new Date(first.getFullYear(), first.getMonth(), i - first.getDay() + 1));
+  const rows = cells[35].getMonth() === first.getMonth() ? 42 : 35;
+  return (
+    <section className="card calendar">
+      <header><h2>{first.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })}</h2><div className="row tight">{off !== 0 && <button className="link" onClick={() => setOff(0)}>Today</button>}<button className="icon-btn" aria-label="Previous month" onClick={() => setOff(off - 1)}><ChevronLeft size={16} /></button><button className="icon-btn" aria-label="Next month" onClick={() => setOff(off + 1)}><ChevronRight size={16} /></button></div></header>
+      <div className="days">{cells.slice(0, 7).map((d) => <em key={d.getDay()}>{d.toLocaleDateString(undefined, { weekday: 'narrow' })}</em>)}{cells.slice(0, rows).map((d) => <span key={+d} className={(d.getMonth() !== first.getMonth() ? 'out ' : '') + (keyOf(d) === today ? 'today' : '')}>{d.getDate()}</span>)}</div>
+    </section>
+  );
+}
+
+function Spotlight() {
+  const { go, state } = useNexus();
+  const [pics] = useLoad(() => call('latestPhotos', 8), []);
+  const [i, setI] = useState(0);
+  const n = pics?.length || 0, at = n ? i % n : 0;
+  useEffect(() => { if (n < 2 || state.settings.motion === 'off') return; const t = setInterval(() => setI((x) => x + 1), 9000); return () => clearInterval(t); }, [n, state.settings.motion]);
+  if (!n) return <section className="card spotlight"><button className="photo-empty" onClick={() => go({ page: 'gallery' })}><Images size={26} strokeWidth={1.4} /><b>Latest photos</b><span>Add photos or a .zip to fill this space</span></button></section>;
+  const p = pics[at], album = p.rel.split('/').slice(0, -1);
+  return (
+    <section className="card spotlight has">
+      <button className="spot" aria-label={`Open ${p.name}`} onClick={() => go({ page: 'gallery', album: album.join('/'), photo: p.rel })}>{pics.map((x, k) => (k === at || k === (at + 1) % n) && <img key={x.rel} src={full(x)} alt="" className={k === at ? 'on' : ''} />)}</button>
+      <div className="spot-info"><small>Latest photos</small><b>{p.name.replace(/\.\w+$/, '')}</b><div className="row"><button className="white" onClick={() => go({ page: 'gallery', album: album.join('/') })}>{album[album.length - 1]}<ArrowUpRight size={14} /></button><span className="grow" />{n > 1 && pics.map((x, k) => <button key={x.rel} className="dot" aria-label={`Photo ${k + 1}`} aria-current={k === at} onClick={() => setI(k)} />)}</div></div>
+    </section>
+  );
+}
+
+function Recent() {
+  const { state, openEntry, newDoc, run, toast, go } = useNexus();
+  const [tab, setTab] = useState('recent');
+  const [pins] = useLoad(() => call('pinned'), [state.pins]);
+  const list = (tab === 'recent' ? state.recents : pins || []).slice(0, 6);
+  const add = () => run(async () => { const p = await call('pickFiles'); if (p.length) { await call('import', p, 'Files'); toast(`${p.length} ${p.length === 1 ? 'file' : 'files'} added.`); go({ page: 'files', rel: 'Files' }); } });
+  return (
+    <section className="recent">
+      <header><h2>Pick up again</h2><div className="tabs">{[['recent', 'Recent'], ['pinned', 'Pinned']].map(([k, t]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div><span className="grow" />
+        <button className="white" onClick={newDoc}><FilePlus2 size={15} />New document</button><button className="pillb" onClick={add}><Upload size={15} />Add files</button><button className="pillb" onClick={() => run(() => call('sidebar'))}><PanelLeftClose size={15} />Shrink</button><button className="pillb ice" onClick={() => run(() => call('freeze'))}><Snowflake size={15} />Freeze</button></header>
+      {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path} style={{ '--c': (KIND[r.kind] || KIND.file)[2] }}><button onClick={() => openEntry(r)}>{r.kind === 'image' && r.rel ? <img src={thumb({ ...r, mtime: r.mtime || r.at })} alt="" /> : <span className="big-kind"><KindIcon kind={r.kind} size={92} /></span>}<span className="tag">{(KIND[r.kind] || KIND.file)[1]}</span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button></li>)}</ul>
+        : <p className="none">{tab === 'recent' ? 'Files and documents you open will wait for you here.' : 'Pin a file or folder from its right-click menu to keep it here.'}</p>}
     </section>
   );
 }
 
 export default function Home() {
-  return <div className="home"><Orbit /><div className="deck"><Recent /><Photos /><Tasks /><Computer /></div></div>;
+  const { state } = useNexus(), h = state.settings.home;
+  const left = h.system || h.tasks || h.week, right = h.calendar || h.spotlight;
+  return (
+    <div className={`home${left ? ' has-l' : ''}${right ? ' has-r' : ''}`}>
+      <Orbit />
+      {left && <div className="side l">{h.system && <System />}{h.week && <Week />}{h.tasks && <Tasks />}</div>}
+      {right && <div className="side r">{h.calendar && <Calendar />}{h.spotlight && <Spotlight />}</div>}
+      {h.recent && <Recent />}
+    </div>
+  );
 }

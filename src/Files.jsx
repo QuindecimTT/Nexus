@@ -1,94 +1,259 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowDownAZ, ChevronRight, ExternalLink, FilePlus2, Folder, FolderOpen, FolderPlus, FolderInput, HardDriveUpload, Images, LayoutGrid, List, PackageOpen, Pencil, Pin, PinOff, Trash2, Upload } from 'lucide-react';
-import { KIND, KindIcon, ago, bytes, call, thumb, useLoad, useNexus } from './lib.jsx';
-import { Ask, Btn, Empty, MenuAt, Seg, useDrop } from './ui.jsx';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
+} from 'lucide-react';
+import { KIND, KindIcon, ago, bytes, call, full, thumb, useLoad, useNexus } from './lib.jsx';
+import { Ask, Btn, Empty, MenuAt, Modal, Seg, Switch, useDrop } from './ui.jsx';
+import { tabName } from './Tabs.jsx';
 
-const SORTS = { name: ['Name', null], new: ['Newest', (a, b) => b.mtime - a.mtime], size: ['Largest', (a, b) => b.size - a.size], kind: ['Type', (a, b) => a.kind.localeCompare(b.kind)] };
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
+const ext = (e) => (e.dir ? '' : (/\.([^.]+)$/.exec(e.name)?.[1] || '').toLowerCase());
+const typeName = (e) => (e.dir ? 'Folder' : ['file', 'code', 'office'].includes(e.kind) && ext(e) ? `${ext(e).toUpperCase()} file` : KIND[e.kind]?.[1] || 'File');
+export const SORTS = { name: ['Name', (a, b) => byName(a.name, b.name)], modified: ['Date modified', (a, b) => a.mtime - b.mtime], created: ['Date created', (a, b) => a.ctime - b.ctime], type: ['Type', (a, b) => typeName(a).localeCompare(typeName(b))], size: ['Size', (a, b) => a.size - b.size] };
+export const VIEWS = { large: 'Large icons', medium: 'Medium icons', small: 'Small icons', tiles: 'Tiles', list: 'List', details: 'Details' };
+const daysAgo = (t) => { const d = new Date(); d.setHours(0, 0, 0, 0); return t >= d ? 0 : Math.ceil((d - t) / 864e5); };
+export const GROUPS = {
+  none: ['None'], type: ['Type', typeName], letter: ['First letter', (e) => (/\p{L}/u.test(e.name[0]) ? e.name[0].toUpperCase() : '0-9 and symbols')],
+  date: ['Date modified', (e) => { const n = daysAgo(e.mtime); return n === 0 ? 'Today' : n === 1 ? 'Yesterday' : n < 8 ? 'Earlier this week' : n < 32 ? 'Earlier this month' : n < 366 ? 'Earlier this year' : 'A long time ago'; }],
+  size: ['Size', (e) => (e.dir ? 'Folders' : e.size < 1e5 ? 'Tiny, under 100 KB' : e.size < 1e6 * 10 ? 'Small, under 10 MB' : e.size < 1e8 ? 'Medium, under 100 MB' : e.size < 1e9 ? 'Large, under 1 GB' : 'Huge, over 1 GB')],
+};
+const when = (t) => new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+const parentOf = (rel) => rel.split('/').slice(0, -1).join('/');
+const clip = { cut: false, rels: [] }; // what was cut or copied, shared by Files and This PC
 
-export default function Files({ route }) {
-  const { state, go, run, toast, confirm, openEntry, newDoc } = useNexus();
-  const rel = route.rel || '';
+const useOptions = () => { const { state, run } = useNexus(); return [state.settings.files, (p) => run(() => call('settings', { files: p }))]; };
+function OptPick({ k, label, options }) { const [f, save] = useOptions(); return <label className="opt"><span>{label}</span><select value={f[k]} onChange={(e) => save({ [k]: e.target.value })}>{options.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select></label>; }
+function OptFlip({ k, label }) { const [f, save] = useOptions(); return <div className="opt"><span>{label}</span><Switch label={label} on={f[k]} onChange={(v) => save({ [k]: v })} /></div>; }
+
+/** The options menu, also shown as a section in Settings. */
+export function FileOptions() {
+  const [f, save] = useOptions();
+  return <>
+    <OptPick k="view" label="View" options={Object.entries(VIEWS)} /><OptPick k="sort" label="Sort by" options={Object.entries(SORTS).map(([k, v]) => [k, v[0]])} />
+    <div className="opt"><span>Order</span><Seg label="Order" value={f.desc} onChange={(v) => save({ desc: v })} options={[[false, 'Ascending'], [true, 'Descending']]} /></div>
+    <OptPick k="group" label="Group by" options={Object.entries(GROUPS).map(([k, v]) => [k, v[0]])} />
+    <OptFlip k="foldersFirst" label="Folders first" /><OptFlip k="ext" label="File name extensions" /><OptFlip k="hidden" label="Hidden items" /><OptFlip k="thumbs" label="Picture thumbnails" />
+    <OptFlip k="singleClick" label="Open with a single click" /><OptFlip k="tree" label="Folder tree" /><OptFlip k="preview" label="Preview pane" />
+    <OptPick k="docsIn" label="Open documents in" options={[['nexus', 'Nexus editor'], ['windows', 'Their usual program']]} />
+  </>;
+}
+
+function Branch({ rel, name, icon: I = Folder, depth, at, go, drop, start }) {
+  const [open, setOpen] = useState(!!start);
+  const [kids, setKids] = useState(null);
+  const inside = at === rel || at.startsWith(rel + '/') || (rel === '' && !at.startsWith('@'));
+  useEffect(() => { if (inside && at !== rel) setOpen(true); }, [at]);
+  useEffect(() => { if (open) call('list', rel).then((l) => setKids(l.filter((e) => e.dir && !e.hidden).sort((a, b) => byName(a.name, b.name))), () => setKids([])); }, [open, at]);
+  return (
+    <li><div className="branch" aria-current={at === rel} style={{ paddingLeft: 6 + depth * 14 }} {...drop(rel)}><button className="twist" aria-label={(open ? 'Close ' : 'Open ') + name} aria-expanded={open} onClick={() => setOpen(!open)}>{(!kids || kids.length > 0) && <ChevronRight size={13} />}</button><button className="leaf" onClick={() => go(rel)}><I size={16} strokeWidth={1.7} /><span>{name}</span></button></div>
+      {open && kids?.length > 0 && <ul>{kids.map((k) => <Branch key={k.rel} rel={k.rel} name={k.name} depth={depth + 1} at={at} go={go} drop={drop} />)}</ul>}</li>
+  );
+}
+
+function Properties({ rel, onClose }) {
+  const [p] = useLoad(() => call('properties', rel), [rel], { library: false });
+  const Row = ({ t, children }) => <div><dt>{t}</dt><dd>{children}</dd></div>;
+  return (
+    <Modal title={p?.name || 'Properties'} onClose={onClose} width={500}>
+      {!p ? <p className="none">Adding it up…</p> : p.error ? <p className="err">{p.error}</p> : <dl className="props">
+        <Row t="Location">{p.path}</Row><Row t="Size">{p.partial ? 'More than ' : ''}{bytes(p.size)} ({p.size.toLocaleString()} bytes)</Row>{p.dir && <Row t="Contains">{p.files.toLocaleString()} files, {p.folders.toLocaleString()} folders</Row>}
+        <Row t="Created">{when(p.created)}</Row><Row t="Modified">{when(p.modified)}</Row><Row t="Opened">{when(p.opened)}</Row></dl>}
+      <footer><Btn icon={Copy} onClick={() => p?.path && navigator.clipboard.writeText(p.path)}>Copy path</Btn><Btn kind="primary" onClick={onClose}>Close</Btn></footer>
+    </Modal>
+  );
+}
+
+function Preview({ item, count }) {
+  const [text, setText] = useState(null);
+  const readable = item && !item.dir && (item.kind === 'code' || /\.(txt|md|csv|log|ini|json|xml|yml|yaml)$/i.test(item.name)) && item.size < 5e6;
+  useEffect(() => { setText(null); if (!readable) return; let live = true; call('peek', item.rel).then((t) => live && setText(t), () => {}); return () => { live = false; }; }, [item?.rel, item?.mtime]);
+  if (!item) return <aside className="preview"><p className="none">{count > 1 ? `${count} items selected` : 'Select a file to see it here.'}</p></aside>;
+  return (
+    <aside className="preview" aria-label="Preview">
+      <div className={'pv k-' + item.kind}>{item.kind === 'image' ? <img src={full(item)} alt="" /> : item.kind === 'video' ? <video key={item.rel} src={full(item)} controls preload="metadata" /> : item.kind === 'audio' ? <><KindIcon kind="audio" size={54} /><audio key={item.rel} src={full(item)} controls preload="metadata" /></> : text ? <pre>{text}</pre> : <KindIcon kind={item.kind} size={64} />}</div>
+      <b>{item.name}</b><dl className="props"><div><dt>Type</dt><dd>{typeName(item)}</dd></div>{!item.dir && <div><dt>Size</dt><dd>{bytes(item.size)}</dd></div>}<div><dt>Modified</dt><dd>{when(item.mtime)}</dd></div>{item.ctime > 0 && <div><dt>Created</dt><dd>{when(item.ctime)}</dd></div>}</dl>
+    </aside>
+  );
+}
+
+function Explorer({ route, home }) {
+  const { state, go: goTo, run, toast, confirm, openEntry, newDoc, flushers } = useNexus();
+  const rel = route.rel || '', pc = home === 'pc', opt = state.settings.files;
   const [items, reload] = useLoad(() => call('list', rel), [rel]);
-  const [view, setView] = useState(() => localStorage.view || 'grid');
-  const [sort, setSort] = useState('name');
   const [sel, setSel] = useState(new Set());
   const [menu, setMenu] = useState(null);
   const [ask, setAsk] = useState(null);
+  const [props, setProps] = useState(null);
   const [target, setTarget] = useState(null);
-  const last = useRef();
-  useEffect(() => { setSel(new Set()); }, [rel]);
+  const [find, setFind] = useState('');
+  const [typing, setTyping] = useState(null);
+  const [options, setOptions] = useState(false);
+  const [limit, setLimit] = useState(300);
+  const [, redraw] = useReducer((n) => n + 1, 0);
+  const last = useRef(0), box = useRef(), body = useRef(), trail = useRef(pc ? { list: ['', rel], at: 1 } : { list: [rel], at: 0 }), jump = useRef({ text: '', t: 0 });
+  const root = pc ? state.synced.find((s) => rel === '@' + s.id || rel.startsWith(`@${s.id}/`)) : null;
+  const go = useCallback((r) => goTo({ page: r.startsWith('@') || (pc && !r) ? 'pc' : 'files', rel: r, ...(route.tab && { tab: route.tab }) }), [pc, route.tab]);
 
-  const add = (paths) => run(async () => { toast('Copying…'); const n = await call('import', paths, rel || 'Files'); toast(`${n.length} ${n.length === 1 ? 'item' : 'items'} added.`); if (!rel) go({ page: 'files', rel: 'Files' }); });
-  const [over, drop] = useDrop(add);
-  if (items?.error) return <div className="page"><Empty icon={Folder} title="This folder is gone" actions={<Btn onClick={() => go({ page: 'files' })}>Back to the library</Btn>}>{items.error}</Empty></div>;
+  useEffect(() => {
+    setSel(new Set()); setFind(''); setTyping(null); setLimit(300); last.current = 0; body.current?.scrollTo(0, 0);
+    const t = trail.current; if (t.list[t.at] !== rel) { t.list = [...t.list.slice(0, t.at + 1), rel]; t.at++; redraw(); }
+    call('watchView', rel); box.current?.focus({ preventScroll: true });
+    return () => { call('watchView', ''); };
+  }, [rel]);
+  useEffect(() => { if (!options) return; const f = (e) => { if (!e.target.closest('.opts')) setOptions(false); }; addEventListener('mousedown', f); return () => removeEventListener('mousedown', f); }, [options]);
+  const step = (d) => { const t = trail.current, n = t.at + d; if (n < 0 || n >= t.list.length) return; t.at = n; go(t.list[n]); };
 
-  const cmp = SORTS[sort][1];
-  const list = items ? (cmp ? [...items].sort((a, b) => b.dir - a.dir || cmp(a, b)) : items) : [];
-  const crumbs = rel ? rel.split('/') : [];
+  const groups = useMemo(() => {
+    if (!Array.isArray(items)) return [];
+    const cmp = SORTS[opt.sort][1], g = GROUPS[opt.group][1], q = find.trim().toLowerCase();
+    const list = items.filter((e) => (opt.hidden || !e.hidden) && (!q || e.name.toLowerCase().includes(q)))
+      .sort((a, b) => (opt.foldersFirst ? b.dir - a.dir : 0) || (opt.desc ? -1 : 1) * cmp(a, b) || byName(a.name, b.name));
+    if (!g) return [['', list]];
+    const m = new Map(); for (const e of list) { const k = g(e); m.has(k) ? m.get(k).push(e) : m.set(k, [e]); }
+    return opt.group === 'letter' || opt.group === 'type' ? [...m].sort((a, b) => byName(a[0], b[0])) : [...m];
+  }, [items, opt, find]);
+  const list = useMemo(() => groups.flatMap((g) => g[1]), [groups]);
+  if (items?.error) return <div className="page"><Empty icon={Folder} title="This folder cannot be opened" actions={<><Btn onClick={() => step(-1)}>Go back</Btn><Btn onClick={() => go('')}>{pc ? 'This PC' : 'Back to the library'}</Btn></>}>{items.error}</Empty></div>;
+
+  const known = Array.isArray(items) ? items : [];
+  const parts = rel ? rel.split('/') : [];
+  const crumbs = parts.map((c, i) => [i === 0 && root ? root.name : c, parts.slice(0, i + 1).join('/')]);
+  const picked = [...sel], one = sel.size === 1 ? known.find((x) => sel.has(x.rel)) : null;
+  const add = (paths) => run(async () => { toast('Copying…'); const n = await call('import', paths, rel || 'Files'); toast(`${n.length} ${n.length === 1 ? 'item' : 'items'} added.`); if (!rel) go('Files'); else reload(); });
   const click = (e, it, i) => {
-    last.current ??= 0;
     if (e.ctrlKey) setSel((s) => { const n = new Set(s); n.has(it.rel) ? n.delete(it.rel) : n.add(it.rel); return n; });
     else if (e.shiftKey) { const [a, b] = [last.current, i].sort((x, y) => x - y); setSel(new Set(list.slice(a, b + 1).map((x) => x.rel))); return; }
-    else setSel(new Set([it.rel]));
+    else { setSel(new Set([it.rel])); if (opt.singleClick) openEntry(it); }
     last.current = i;
   };
-  const trash = (rels) => { const locked = !rel && rels.some((r) => ['Documents', 'Gallery', 'Files'].includes(r)); confirm({ title: rels.length > 1 ? `Delete ${rels.length} items?` : `Delete “${rels[0].split('/').pop()}”?`, text: locked ? 'This is one of the main library folders and everything in it will go too. You can restore it from the Recycle Bin.' : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', rels); setSel(new Set()); toast('Moved to the Recycle Bin.'); reload(); }) }); };
-  const move = (rels, dest) => run(async () => { await call('move', rels, dest); setSel(new Set()); toast(`Moved to ${dest.split('/').pop() || 'Library'}.`); reload(); });
+  const trash = (rels) => { const locked = !rel && rels.some((r) => ['Documents', 'Gallery', 'Files'].includes(r)); confirm({ trash: !locked, title: rels.length > 1 ? `Delete ${rels.length} items?` : `Delete “${rels[0].split('/').pop()}”?`, text: locked ? 'This is one of the main library folders and everything in it will go too. You can restore it from the Recycle Bin.' : rel.startsWith('@') ? 'This is the real file on your computer. You can restore it from the Recycle Bin.' : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', rels); setSel(new Set()); toast('Moved to the Recycle Bin.'); reload(); }) }); };
+  const move = (rels, dest) => run(async () => { await call('move', rels, dest); setSel(new Set()); toast(`Moved to ${dest.startsWith('@') && !dest.includes('/') ? state.synced.find((s) => '@' + s.id === dest)?.name : dest.split('/').pop() || 'Library'}.`); reload(); });
   const rename = (it) => setAsk({ title: 'Rename', label: 'New name', value: it.name, onDone: (v) => run(async () => { await call('rename', it.rel, v); reload(); }) });
+  const take = (rels, cut) => { clip.cut = cut; clip.rels = rels; redraw(); toast(`${rels.length} ${rels.length === 1 ? 'item' : 'items'} ${cut ? 'cut' : 'copied'}. Paste in any folder.`); };
+  const paste = (into = rel) => run(async () => { if (!clip.rels.length) return; if (clip.cut) { await call('move', clip.rels.filter((r) => parentOf(r) !== into), into); clip.rels = []; } else await call('copy', clip.rels, into); redraw(); reload(); });
+  const copyPath = (rels) => run(async () => { await navigator.clipboard.writeText((await Promise.all(rels.map((r) => call('realPath', r)))).join('\n')); toast('Path copied.'); });
+  const zip = (rels) => run(async () => { toast('Zipping…'); await call('zip', rels, rel); reload(); toast('The .zip is ready.'); });
+  const mk = () => setAsk({ title: 'New folder', label: 'Folder name', value: 'New folder', ok: 'Create', onDone: (v) => run(async () => { await call('mkdir', rel, v); reload(); }) });
+  const mkFile = () => setAsk({ title: 'New text file', label: 'File name', value: 'New file.txt', ok: 'Create', onDone: (v) => run(async () => { await call('newFile', rel, /\.\w+$/.test(v) ? v : v + '.txt'); reload(); }) });
+  const pick = () => run(async () => { const p = await call('pickFiles'); if (p.length) add(p); });
+  const unzip = (it, dest) => run(async () => { const r = await call('unzipHere', it.rel, dest); toast('Unpacked.'); if (dest === 'Gallery') goTo({ page: 'gallery', album: r }); else reload(); });
   const ctx = (e, it) => {
     e.preventDefault(); e.stopPropagation();
-    const many = it && sel.has(it.rel) && sel.size > 1 ? [...sel] : null;
+    const many = it && sel.has(it.rel) && sel.size > 1 ? picked : null, these = many || (it ? [it.rel] : []);
     if (it && !many) setSel(new Set([it.rel]));
-    const items = !it ? [['New folder', FolderPlus, mk], ['Add files', Upload, pick], ['Open in Explorer', ExternalLink, () => run(() => call('openLibrary', rel))]]
-      : many ? [[`Delete ${many.length} items`, Trash2, () => trash(many), true]]
-        : [['Open', FolderOpen, () => openEntry(it)],
+    const edit = [['Cut', Scissors, () => take(these, true)], ['Copy', Copy, () => take(these, false)]];
+    const pasteRow = (into) => (clip.rels.length ? [['Paste', ClipboardPaste, () => paste(into)]] : []);
+    setMenu({ x: e.clientX, y: e.clientY, items: !it ? [['New folder', FolderPlus, mk], ['New text file', FilePlus2, mkFile], ['Add files', Upload, pick], ...pasteRow(rel), null, ['Refresh', RefreshCw, reload], ['Copy path', Link2, () => copyPath([rel])], ['Open terminal here', SquareTerminal, () => run(() => call('terminal', rel))], ['Open in Explorer', ExternalLink, () => run(() => call('openLibrary', rel))], null, ['Properties', Info, () => setProps(rel)]]
+      : many ? [...edit, ['Compress to .zip', FileArchive, () => zip(many)], ['Copy paths', Link2, () => copyPath(many)], null, [`Delete ${many.length} items`, Trash2, () => trash(many), true]]
+        : [['Open', FolderOpen, () => openEntry(it)], ...(it.dir ? [] : [['Open in its usual program', AppWindow, () => run(() => call('openFile', it.rel))], ['Open with…', ExternalLink, () => run(() => call('openWith', it.rel))]]),
           ...(/\.zip$/i.test(it.name) ? [['Unpack to gallery', Images, () => unzip(it, 'Gallery')], ['Unpack here', PackageOpen, () => unzip(it, rel)]] : []),
-          ...(it.dir ? [['View as photo album', Images, () => go({ page: 'gallery', album: it.rel })]] : []),
-          [state.pins.includes(it.rel) ? 'Unpin from home' : 'Pin to home', state.pins.includes(it.rel) ? PinOff : Pin, () => run(() => call('togglePin', it.rel))],
-          ['Rename', Pencil, () => rename(it)], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', it.rel))], null, ['Delete', Trash2, () => trash([it.rel]), true]];
-    setMenu({ x: e.clientX, y: e.clientY, items });
+          ...(it.dir ? [['View as photo album', Images, () => goTo({ page: 'gallery', album: it.rel })]] : []), null, ...edit, ...(it.dir ? pasteRow(it.rel) : []), ['Rename', Pencil, () => rename(it)], ['Compress to .zip', FileArchive, () => zip([it.rel])], ['Copy path', Link2, () => copyPath([it.rel])], null,
+          [state.pins.includes(it.rel) ? 'Unpin from home' : 'Pin to home', state.pins.includes(it.rel) ? PinOff : Pin, () => run(() => call('togglePin', it.rel))], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', it.rel))], ['Properties', Info, () => setProps(it.rel)], null, ['Delete', Trash2, () => trash([it.rel]), true]] });
   };
-  const mk = () => setAsk({ title: 'New folder', label: 'Folder name', value: 'New folder', ok: 'Create', onDone: (v) => run(async () => { await call('mkdir', rel, v); reload(); }) });
-  const pick = () => run(async () => { const p = await call('pickFiles'); if (p.length) add(p); });
-  const unzip = (it, dest) => run(async () => { const r = await call('unzipHere', it.rel, dest); toast('Unpacked.'); if (dest === 'Gallery') go({ page: 'gallery', album: r }); else reload(); });
+  const land = (i, extend) => { i = Math.max(0, Math.min(list.length - 1, i)); if (!list[i]) return; if (i >= limit) setLimit(i + 200); if (extend) setSel((s) => new Set([...s, list[i].rel])); else setSel(new Set([list[i].rel])); last.current = i; requestAnimationFrame(() => body.current?.querySelectorAll('.entry')[i]?.scrollIntoView({ block: 'nearest' })); };
+  const columns = () => { const e = [...(body.current?.querySelectorAll('.entry') || [])], y = e[0]?.offsetTop; const n = e.findIndex((x) => x.offsetTop !== y); return n < 1 ? Math.max(1, e.length) : n; };
   const key = (e) => {
-    if (e.target.closest('input,dialog')) return;
-    if (e.key === 'Delete' && sel.size) trash([...sel]);
-    if (e.key === 'F2' && sel.size === 1) rename(list.find((x) => sel.has(x.rel)));
-    if (e.key === 'Backspace' && rel) go({ page: 'files', rel: crumbs.slice(0, -1).join('/') });
-    if (e.ctrlKey && e.key === 'a') { e.preventDefault(); setSel(new Set(list.map((x) => x.rel))); }
+    if (e.target.closest('input,select,dialog,.menu')) return;
+    const k = e.key, c = e.ctrlKey && !e.shiftKey && !e.altKey, was = last.current, some = sel.size > 0;
+    const done = () => { e.preventDefault(); e.stopPropagation(); };
+    if (e.altKey && k === 'ArrowLeft') { done(); step(-1); } else if (e.altKey && k === 'ArrowRight') { done(); step(1); }
+    else if ((e.altKey && k === 'ArrowUp') || k === 'Backspace') { if (rel) { done(); go(parentOf(rel)); } }
+    else if (e.altKey && k === 'Enter') { if (one) { done(); setProps(one.rel); } }
+    else if (k === 'Delete' && some) trash(picked);
+    else if (k === 'F2' && one) rename(one);
+    else if (k === 'F5') { done(); reload(); }
+    else if (k === 'Enter' && one) { done(); openEntry(one); }
+    else if (k === 'Escape') setSel(new Set());
+    else if (c && k === 'a') { done(); setSel(new Set(list.map((x) => x.rel))); }
+    else if (c && k === 'c' && some) { done(); take(picked, false); } else if (c && k === 'x' && some) { done(); take(picked, true); } else if (c && k === 'v') { done(); paste(); }
+    else if (c && k === 'l') { done(); address(); }
+    else if (e.ctrlKey && e.shiftKey && k.toLowerCase() === 'n') { done(); mk(); }
+    else if (/^Arrow/.test(k)) { done(); const d = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns(), ArrowDown: columns() }[k]; land(some ? was + d : 0, e.shiftKey); }
+    else if (k === 'Home') { done(); land(0); } else if (k === 'End') { done(); land(list.length - 1); }
+    else if (k.length === 1 && k !== ' ' && !e.ctrlKey && !e.altKey) { const j = jump.current; j.text = Date.now() - j.t > 900 ? k : j.text + k; j.t = Date.now(); const i = list.findIndex((x) => x.name.toLowerCase().startsWith(j.text.toLowerCase())); if (i >= 0) land(i); }
   };
+  const address = () => run(async () => setTyping(await call('realPath', rel)));
+  const travel = (e) => { e.preventDefault(); run(async () => { let to = await call('relOf', typing); if (to === null) { await call('syncFolders', [typing]); to = await call('relOf', typing); } setTyping(null); go(to); }); };
   const dropOn = (dest) => ({
     onDragOver: (e) => { if (e.dataTransfer.types.includes('nexus/files')) { e.preventDefault(); e.stopPropagation(); setTarget(dest); } },
     onDragLeave: () => setTarget(null),
-    onDrop: (e) => { const d = e.dataTransfer.getData('nexus/files'); if (d) { e.preventDefault(); e.stopPropagation(); setTarget(null); const r = JSON.parse(d).filter((x) => x !== dest); if (r.length) move(r, dest); } },
+    onDrop: (e) => { const d = e.dataTransfer.getData('nexus/files'); if (!d) return; e.preventDefault(); e.stopPropagation(); setTarget(null); const r = JSON.parse(d).filter((x) => x !== dest && parentOf(x) !== dest); if (!r.length) return; if (e.ctrlKey) run(async () => { await call('copy', r, dest); reload(); }); else move(r, dest); },
   });
-
+  const save = (p) => run(() => call('settings', { files: p }));
+  const show = (it) => (opt.ext || it.dir ? it.name : it.name.replace(/\.[^.]+$/, '') || it.name);
+  const big = ['large', 'medium', 'small'].includes(opt.view), pic = { large: 58, medium: 38, small: 24, tiles: 26, list: 18, details: 18 }[opt.view];
+  const Entry = (it, i) => (
+    <div key={it.rel} role="button" tabIndex={-1} className={'entry' + (sel.has(it.rel) ? ' sel' : '') + (target === it.rel ? ' target' : '') + (it.hidden ? ' faint' : '') + (clip.cut && clip.rels.includes(it.rel) ? ' faint' : '')} draggable title={it.name}
+      onDragStart={(e) => { const r = sel.has(it.rel) ? picked : [it.rel]; e.dataTransfer.setData('nexus/files', JSON.stringify(r)); e.dataTransfer.effectAllowed = 'copyMove'; }}
+      {...(it.dir ? dropOn(it.rel) : {})} onClick={(e) => click(e, it, i)} onDoubleClick={() => !opt.singleClick && openEntry(it)} onContextMenu={(e) => ctx(e, it)}>
+      <span className={'pic k-' + it.kind}>{it.kind === 'image' && opt.thumbs ? <img src={thumb(it)} alt="" loading="lazy" draggable={false} /> : <KindIcon kind={it.kind} size={pic} />}</span>
+      <b>{show(it)}</b>
+      {opt.view === 'details' ? <><small>{when(it.mtime)}</small><small>{typeName(it)}</small><small className="n">{it.dir ? '' : bytes(it.size)}</small></>
+        : opt.view !== 'list' && <small>{it.dir ? (it.count === undefined ? 'Folder' : `${it.count} ${it.count === 1 ? 'item' : 'items'}`) : opt.view === 'tiles' ? `${typeName(it)}, ${bytes(it.size)}` : bytes(it.size)}</small>}
+      {state.pins.includes(it.rel) && <Pin className="pinned" size={13} aria-label="Pinned" />}
+    </div>
+  );
+  let n = 0;
   return (
-    <div className={'page files' + (over ? ' dropping' : '')} {...drop} onKeyDown={key} tabIndex={-1} onContextMenu={(e) => ctx(e)} onClick={(e) => e.target === e.currentTarget && setSel(new Set())}>
-      <header className="page-head"><div><h1>Files</h1>
-        <nav className="crumbs" aria-label="Folder path"><button className={target === '' ? 'target' : ''} {...dropOn('')} onClick={() => go({ page: 'files' })}>Library</button>{crumbs.map((c, i) => { const p = crumbs.slice(0, i + 1).join('/'); return <span key={p}><ChevronRight size={14} aria-hidden /><button className={target === p ? 'target' : ''} {...dropOn(p)} onClick={() => go({ page: 'files', rel: p })}>{c}</button></span>; })}</nav></div>
-        <div className="row">
-          <label className="select"><ArrowDownAZ size={16} aria-hidden /><select value={sort} onChange={(e) => setSort(e.target.value)} aria-label="Sort by">{Object.entries(SORTS).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select></label>
-          <Seg label="View" value={view} onChange={(v) => { setView(v); localStorage.view = v; }} options={[['grid', <LayoutGrid key="g" size={16} aria-label="Grid" />], ['list', <List key="l" size={16} aria-label="List" />]]} />
-          <Btn icon={FolderPlus} onClick={mk}>New folder</Btn>
-          <Btn icon={FolderInput} onClick={() => run(async () => { const p = await call('pickFolder'); if (p.length) add(p); })}>Add folder</Btn>
-          <Btn icon={Upload} kind="primary" onClick={pick}>Add files</Btn>
-        </div></header>
-      {items && !list.length ? <Empty icon={HardDriveUpload} title="This folder is empty" actions={<><Btn icon={Upload} onClick={pick}>Add files</Btn><Btn icon={FilePlus2} onClick={newDoc}>New document</Btn></>}>Drag anything here from Explorer. Nexus keeps its own copy and leaves your original alone.</Empty>
-        : <div className={'entries ' + view}>
-          {list.map((it, i) => (
-            <div key={it.rel} role="button" tabIndex={0} className={'entry' + (sel.has(it.rel) ? ' sel' : '') + (target === it.rel ? ' target' : '')} draggable title={it.name}
-              onDragStart={(e) => { const r = sel.has(it.rel) ? [...sel] : [it.rel]; e.dataTransfer.setData('nexus/files', JSON.stringify(r)); e.dataTransfer.effectAllowed = 'move'; }}
-              {...(it.dir ? dropOn(it.rel) : {})} onClick={(e) => click(e, it, i)} onDoubleClick={() => openEntry(it)} onKeyDown={(e) => { if (e.key === 'Enter') openEntry(it); }} onContextMenu={(e) => ctx(e, it)}>
-              <span className={'pic k-' + it.kind}>{it.kind === 'image' ? <img src={thumb(it)} alt="" loading="lazy" draggable={false} /> : <KindIcon kind={it.kind} size={view === 'grid' ? 38 : 20} />}</span>
-              <b>{it.name}</b><small>{it.dir ? `${it.count} ${it.count === 1 ? 'item' : 'items'}` : bytes(it.size)}</small>
-              {view === 'list' && <><small>{KIND[it.kind]?.[1]}</small><small>{ago(it.mtime)}</small></>}
-              {state.pins.includes(it.rel) && <Pin className="pinned" size={13} aria-label="Pinned" />}
-            </div>
-          ))}
-        </div>}
-      {sel.size > 1 && <div className="selbar">{sel.size} selected<Btn icon={Trash2} kind="danger" onClick={() => trash([...sel])}>Delete</Btn><Btn onClick={() => setSel(new Set())}>Clear</Btn></div>}
+    <div className="page files" onKeyDown={key} tabIndex={-1} ref={box} onMouseDown={(e) => { if (e.button === 3) step(-1); if (e.button === 4) step(1); }}>
+      <header className="ex-head">
+        <div className="row tight"><Btn icon={ArrowLeft} kind="ghost" aria-label="Back" title="Back (Alt+Left)" disabled={trail.current.at === 0} onClick={() => step(-1)} /><Btn icon={ArrowRight} kind="ghost" aria-label="Forward" title="Forward (Alt+Right)" disabled={trail.current.at >= trail.current.list.length - 1} onClick={() => step(1)} /><Btn icon={ArrowUp} kind="ghost" aria-label="Up one folder" title="Up one folder (Alt+Up)" disabled={!rel} onClick={() => go(parentOf(rel))} /></div>
+        {typing !== null ? <form className="address" onSubmit={travel}><input autoFocus value={typing} onChange={(e) => setTyping(e.target.value)} onFocus={(e) => e.target.select()} onBlur={() => setTyping(null)} onKeyDown={(e) => { if (e.key === 'Escape') setTyping(null); }} aria-label="Address" spellCheck={false} /></form>
+          : <div className="address" onClick={(e) => e.target.closest('button') || address()} title="Click to type an address"><nav className="crumbs" aria-label="Folder path"><button className={!pc && target === '' ? 'target' : ''} {...(pc ? {} : dropOn(''))} onClick={() => go('')}>{pc ? <Monitor size={15} /> : <HardDriveUpload size={15} />}{pc ? 'This PC' : 'Library'}</button>{crumbs.map(([c, p]) => <span key={p}><ChevronRight size={14} aria-hidden /><button className={target === p ? 'target' : ''} {...dropOn(p)} onClick={() => go(p)}>{c}</button></span>)}</nav></div>}
+        <label className="search-bar small"><Search size={15} aria-hidden /><input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Filter this folder" aria-label="Filter this folder" />{find && <button className="icon-btn" aria-label="Clear filter" onClick={() => setFind('')}><X size={14} /></button>}</label>
+      </header>
+      <div className="ex-bar">
+        <Btn icon={FolderPlus} onClick={mk}>New folder</Btn><Btn icon={Upload} onClick={pick}>Add files</Btn><Btn icon={FolderInput} onClick={() => run(async () => { const p = await call('pickFolder'); if (p.length) add(p); })}>Add folder</Btn>
+        <i className="sep" /><Btn icon={Scissors} kind="ghost" aria-label="Cut" title="Cut (Ctrl+X)" disabled={!sel.size} onClick={() => take(picked, true)} /><Btn icon={Copy} kind="ghost" aria-label="Copy" title="Copy (Ctrl+C)" disabled={!sel.size} onClick={() => take(picked, false)} /><Btn icon={ClipboardPaste} kind="ghost" aria-label="Paste" title="Paste (Ctrl+V)" disabled={!clip.rels.length} onClick={() => paste()} /><Btn icon={Pencil} kind="ghost" aria-label="Rename" title="Rename (F2)" disabled={!one} onClick={() => rename(one)} /><Btn icon={Trash2} kind="ghost" aria-label="Delete" title="Delete (Del)" disabled={!sel.size} onClick={() => trash(picked)} />
+        <span className="grow" />
+        <label className="select"><ArrowDownAZ size={16} aria-hidden /><select value={opt.sort} onChange={(e) => save({ sort: e.target.value })} aria-label="Sort by">{Object.entries(SORTS).map(([k, [t]]) => <option key={k} value={k}>{t}</option>)}</select></label>
+        <label className="select"><select value={opt.view} onChange={(e) => save({ view: e.target.value })} aria-label="View">{Object.entries(VIEWS).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select></label>
+        <Btn icon={PanelLeft} kind="ghost" aria-label="Folder tree" title="Folder tree" aria-pressed={opt.tree} onClick={() => save({ tree: !opt.tree })} /><Btn icon={PanelRight} kind="ghost" aria-label="Preview pane" title="Preview pane" aria-pressed={opt.preview} onClick={() => save({ preview: !opt.preview })} />
+        <span className="opts"><Btn icon={SlidersHorizontal} aria-expanded={options} onClick={() => setOptions(!options)}>Options</Btn>{options && <div className="opts-body"><FileOptions /></div>}</span>
+      </div>
+      <div className="ex-body">
+        {opt.tree && <aside className="tree" aria-label="Folder tree"><ul>{pc ? state.synced.map((s) => <Branch key={s.id} rel={'@' + s.id} name={s.name} icon={HardDrive} depth={0} at={rel} go={go} drop={dropOn} start={root?.id === s.id} />) : <Branch rel="" name="Library" icon={HardDriveUpload} depth={0} at={rel} go={go} drop={dropOn} start />}</ul></aside>}
+        <Pane {...{ add, ctx, setSel, body }} onMore={() => setLimit((l) => (l < list.length ? l + 300 : l))}>
+          {opt.view === 'details' && list.length > 0 && <div className="cols">{[['name', 'Name'], ['modified', 'Date modified'], ['type', 'Type'], ['size', 'Size']].map(([k, t]) => <button key={k} aria-pressed={opt.sort === k} onClick={() => save(opt.sort === k ? { desc: !opt.desc } : { sort: k, desc: false })}>{t}{opt.sort === k && <ArrowUp size={12} style={{ rotate: opt.desc ? '180deg' : 'none' }} />}</button>)}</div>}
+          {items && !list.length ? <Empty icon={find ? Search : HardDriveUpload} title={find ? 'Nothing matches' : 'This folder is empty'} actions={!find && <><Btn icon={Upload} onClick={pick}>Add files</Btn>{!pc && <Btn icon={FilePlus2} onClick={newDoc}>New document</Btn>}</>}>{find ? `No name in this folder contains “${find}”.` : 'Drag anything here from Explorer. It is copied, and your original stays where it was.'}</Empty>
+            : groups.map(([name, part]) => { const from = n; n += part.length; const vis = part.slice(0, Math.max(0, limit - from)); return vis.length > 0 && <section key={name}>{name && <h3 className="grp-head">{name}<i>{part.length}</i></h3>}<div className={`entries ${big ? 'grid ' : ''}v-${opt.view}`}>{vis.map((it, i) => Entry(it, from + i))}</div></section>; })}
+        </Pane>
+        {opt.preview && <Preview item={one} count={sel.size} />}
+      </div>
+      <footer className="ex-foot"><span>{list.length} {list.length === 1 ? 'item' : 'items'}</span>{sel.size > 0 && <span>{sel.size} selected{picked.length ? `, ${bytes(known.filter((x) => sel.has(x.rel)).reduce((a, x) => a + x.size, 0))}` : ''}</span>}{!opt.hidden && known.some((x) => x.hidden) && <span>{known.filter((x) => x.hidden).length} hidden</span>}</footer>
+      {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}{props !== null && <Properties rel={props} onClose={() => setProps(null)} />}
+    </div>
+  );
+}
+
+function Pane({ add, ctx, setSel, body, onMore, children }) {
+  const [over, drop] = useDrop(add);
+  return <div className={'ex-pane' + (over ? ' dropping' : '')} ref={body} {...drop} onContextMenu={(e) => ctx(e)} onClick={(e) => { if (!e.target.closest('.entry,button')) setSel(new Set()); }} onScroll={(e) => { const t = e.currentTarget; if (t.scrollTop + t.clientHeight > t.scrollHeight - 700) onMore(); }}>{children}</div>;
+}
+
+export default function Files({ route }) { return <Explorer route={route} home="files" />; }
+
+/** This PC: the real folders of the computer that were chosen to show here. */
+export function Computer({ route }) {
+  const { state, go, run, toast, confirm } = useNexus();
+  const [places] = useLoad(() => call('places'), [], { library: false });
+  const [menu, setMenu] = useState(null);
+  const [ask, setAsk] = useState(null);
+  if (route.rel) return <Explorer route={route} home="pc" />;
+  const has = (p) => state.synced.find((s) => s.path.toLowerCase() === p.toLowerCase());
+  const open = (s) => go({ page: 'pc', rel: '@' + s.id });
+  const sync = (paths) => run(async () => { const n = await call('syncFolders', paths); if (n) toast(n === 1 ? 'Folder added. Changes show up on both sides.' : `${n} folders added.`); });
+  const ctx = (e, s) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', FolderOpen, () => open(s)], ['Change its name in Nexus', Pencil, () => setAsk({ title: 'Name in Nexus', label: 'Name', value: s.name, onDone: (v) => run(() => call('renameSynced', s.id, v)) })], ['Show in Explorer', ExternalLink, () => run(() => call('openLibrary', '@' + s.id))], null, ['Stop showing here', Unplug, () => drop(s)]] }); };
+  const drop = (s) => confirm({ title: `Stop showing ${s.name}?`, text: 'It only disappears from Nexus. The folder and everything in it stay on your computer.', ok: 'Stop showing', onDone: () => run(() => call('unsyncFolder', s.id)) });
+  const free = places?.folders?.filter((f) => !has(f.path)) || [];
+  return (
+    <div className="page pc"><header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'pc'))}</h1><p>Your real folders, live. Anything you change here changes on your computer, and the other way around.</p></div><Btn icon={FolderPlus} kind="primary" onClick={() => sync()}>Choose folders</Btn></header>
+      <h2 className="sub">Drives</h2>
+      <div className="drives">{places?.drives?.map((d) => { const s = has(d.path), used = d.total ? 1 - d.free / d.total : 0; return <button key={d.path} className="drive" onClick={() => (s ? open(s) : sync([d.path]))}><span className="drive-pic"><HardDrive size={30} strokeWidth={1.4} /></span><div><b>{d.name}</b>{d.total > 0 && <><i className="bar"><b style={{ width: `${used * 100}%` }} className={used > .9 ? 'hot' : ''} /></i><small>{bytes(d.free)} free of {bytes(d.total)}</small></>}</div><span className="pillow">{s ? 'Open' : 'Add'}</span></button>; })}</div>
+      <h2 className="sub">Your folders</h2>
+      {state.synced.length ? <div className="drives">{state.synced.map((s) => <div key={s.id} className="drive folder" onContextMenu={(e) => ctx(e, s)}><button className="cover" aria-label={`Open ${s.name}`} onClick={() => open(s)} /><span className="drive-pic"><Folder size={30} strokeWidth={1.4} /></span><div><b>{s.name}</b><small title={s.path}>{s.path}</small></div><button className="icon-btn" aria-label={`Stop showing ${s.name}`} title="Stop showing here" onClick={() => drop(s)}><X size={15} /></button></div>)}</div>
+        : <p className="none">Nothing chosen yet. Add a whole drive above, one of the folders below, or press Choose folders to pick any others.</p>}
+      {free.length > 0 && <><h2 className="sub">Quick add</h2><div className="row">{free.map((f) => <Btn key={f.path} icon={Plus} title={f.path} onClick={() => sync([f.path])}>{f.name}</Btn>)}</div></>}
       {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}
     </div>
   );

@@ -43,6 +43,8 @@ jobs:
         env: { NEXUS_SHOTS_IN_LOG: 1 }
       - name: Drive the whole app
         run: npm run test:app -- shots
+      - name: Drive tabs, This PC, web search, settings and backup
+        run: node tests/features.e2e.js shots
       - uses: actions/upload-artifact@v7
         if: always()
         with: { name: screenshots, path: shots, if-no-files-found: ignore, retention-days: 7 }

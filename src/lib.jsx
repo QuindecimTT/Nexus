@@ -6,12 +6,6 @@ export const call = nx.call;
 export const Ctx = createContext(null);
 export const useNexus = () => useContext(Ctx);
 
-export const ACCENTS = {
-  ice: ['Ice', '#5cc8ff'], iris: ['Iris', '#9a8cff'], rose: ['Rose', '#ff74c2'], coral: ['Coral', '#ff7468'],
-  sun: ['Sun', '#ffc956'], mint: ['Mint', '#45e3aa'], moon: ['Moon', '#e6ebf4'],
-};
-export const applyAccent = (a) => document.documentElement.style.setProperty('--accent', (ACCENTS[a] || ACCENTS.ice)[1]);
-
 const enc = (rel) => rel.split('/').map(encodeURIComponent).join('/');
 export const thumb = (e) => `nexus://thumb/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;
 export const full = (e) => `nexus://file/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;
@@ -43,7 +37,7 @@ export function useClock() {
 }
 export function timeParts(d, h24) {
   const h = d.getHours();
-  return { h: h24 ? String(h).padStart(2, '0') : String(h % 12 || 12), m: String(d.getMinutes()).padStart(2, '0'), ap: h24 ? '' : h < 12 ? 'AM' : 'PM' };
+  return { s: String(d.getSeconds()).padStart(2, '0'), h: h24 ? String(h).padStart(2, '0') : String(h % 12 || 12), m: String(d.getMinutes()).padStart(2, '0'), ap: h24 ? '' : h < 12 ? 'AM' : 'PM' };
 }
 export const longDate = (d) => d.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
 
@@ -61,19 +55,18 @@ export function AppArt({ app, size = 56 }) {
   const src = app.icon || app.auto;
   const hue = [...(app.name || '?')].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 360, 7);
   return (
-    <span className={'art' + (app.icon ? ' own' : '')} style={{ width: size, height: size, '--h': hue }}>
+    <span className={'art' + (app.icon ? ' own' : '')} style={{ width: size, height: size, '--h': hue, ...(!src && { '--c': `hsl(${hue} 85% 62%)` }) }}>
       {src ? <img src={iconUrl(src)} alt="" draggable={false} /> : <b style={{ fontSize: size * 0.42 }}>{(app.name || '?').trim()[0]?.toUpperCase()}</b>}
     </span>
   );
 }
 
+/** The atom. Its electrons travel along their own orbits while the pointer is over it, or over anything with .atom-on. */
 export function Logo({ size = 30 }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" fill="none" aria-hidden>
-      <ellipse cx="16" cy="16" rx="14" ry="6.4" stroke="currentColor" strokeWidth="1.5" opacity=".45" transform="rotate(-32 16 16)" />
-      <ellipse cx="16" cy="16" rx="14" ry="6.4" stroke="currentColor" strokeWidth="1.5" opacity=".45" transform="rotate(32 16 16)" />
-      <circle cx="16" cy="16" r="4.2" fill="var(--accent)" />
-      <circle cx="27.9" cy="8.6" r="2.1" fill="currentColor" /><circle cx="4.1" cy="8.6" r="2.1" fill="currentColor" />
+    <svg className="atom" width={size} height={size} viewBox="0 0 40 40" fill="none" aria-hidden>
+      {[0, 60, 120].map((d, i) => <g key={d} transform={`rotate(${d} 20 20)`}><ellipse cx="20" cy="20" rx="17.5" ry="6.6" stroke={`var(--c${i + 1})`} strokeWidth="1.35" opacity=".75" /><circle className={'e e' + i} r="2.1" fill="#fff" /></g>)}
+      <circle className="nucleus" cx="20" cy="20" r="4.3" fill="var(--accent)" />
     </svg>
   );
 }

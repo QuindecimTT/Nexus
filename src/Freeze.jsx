@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { applyAccent, call, longDate, nx, timeParts, useClock } from './lib.jsx';
+import { applyLook } from './theme.js';
+import { Backdrop } from './Backdrop.jsx';
+import { call, longDate, nx, timeParts, useClock } from './lib.jsx';
 
 // Asked for by the main process with a user gesture: fullscreen first, then the
 // keyboard (Windows key, Alt+Tab, Esc), then the mouse pointer.
@@ -20,7 +22,7 @@ export default function Freeze({ primary }) {
   const [until, setUntil] = useState(0);
   const typed = useRef('');
   const wait = Math.max(0, Math.ceil((until - now.getTime()) / 1000));
-  useEffect(() => { call('state').then((s) => { applyAccent(s.settings.accent); setState(s); }); call('freezeInfo').then((i) => { setInfo(i); setUntil(i.until); }); }, []);
+  useEffect(() => { call('state').then((s) => { applyLook(s.settings); setState(s); }); call('freezeInfo').then((i) => { setInfo(i); setUntil(i.until); }); }, []);
   useEffect(() => {
     if (!primary) return;
     let idle;
@@ -46,9 +48,10 @@ export default function Freeze({ primary }) {
   const { h, m, ap } = timeParts(now, state.settings.clock24);
   return (
     <div className={`frost ${mood}${info.shot ? ' shot' : ''}`} onContextMenu={(e) => e.preventDefault()}>
-      {info.shot ? <img className="still" src={info.shot} alt="" /> : <div className="aurora"><i /><i /><i /></div>}
+      {info.shot ? <img className="still" src={info.shot} alt="" /> : <Backdrop settings={state.settings} />}
       {primary && <div className="frost-core">
-        {!info.shot && <><time className="clock">{h}<i>:</i>{m}{ap && <small>{ap}</small>}</time><p className="date">{longDate(now)}</p></>}
+        {!info.shot && state.settings.freezeClock && <><time className="clock">{h}<i>:</i>{m}{ap && <small>{ap}</small>}</time><p className="date">{longDate(now)}</p></>}
+        {state.settings.freezeText && <p className="frost-text">{state.settings.freezeText}</p>}
         <div className={'pin' + (info.shot && !pin && !mood && !wait ? ' quiet' : '')}>
           <div className="dots" aria-label={`${pin.length} digits typed`}>{Array.from({ length: Math.max(4, pin.length) }, (_, i) => <i key={i} className={i < pin.length ? 'on' : ''} />)}</div>
           <p role="status">{mood === 'open' ? 'Unfrozen' : wait ? `Too many tries. Wait ${wait} seconds.` : mood === 'wrong' ? 'That passcode is not right. Try again.' : 'Type your passcode, then press Enter'}</p>

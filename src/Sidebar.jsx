@@ -4,6 +4,8 @@ import { AppArt, Logo, call, nx, timeParts, useClock } from './lib.jsx';
 import { applyLook } from './theme.js';
 import { LightNav, TabArt, tabName } from './Tabs.jsx';
 
+const Item = ({ id, icon: I, label, onClick, cls = '' }) => <button className={'s-item ' + cls} data-tab={id} onClick={onClick} aria-label={label}><span><I size={20} strokeWidth={1.7} /></span><b>{label}</b></button>;
+
 export default function Sidebar() {
   const [state, setState] = useState(null);
   const [hover, setHover] = useState(false);
@@ -24,7 +26,6 @@ export default function Sidebar() {
     if (busy.current) return; busy.current = true; setAt(t.id);
     setTimeout(() => { busy.current = false; go({ openTab: t.id }); }, s.motion === 'off' ? 0 : 380);
   };
-  const Item = ({ id, icon: I, label, onClick, cls = '' }) => <button className={'s-item ' + cls} data-tab={id} onClick={onClick} aria-label={label}><span><I size={20} strokeWidth={1.7} /></span><b>{label}</b></button>;
   const apps = state.apps.filter((a) => !a.page);
   return (
     <div className={`dock ${s.sidebarSide}${wide ? ' wide' : ''}`}>

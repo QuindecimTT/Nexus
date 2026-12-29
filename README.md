@@ -3,11 +3,18 @@
 A personal Windows dashboard: programs, files, photos, documents, search, a sidebar and a screen freeze.
 
 - `npm install`, then `npx install-electron` once, then `npm start` to run it.
-- `npm test` checks the file, zip, search and storage logic. `npm run test:app` drives the whole app (needs Python with Pillow; on Linux also Xvfb, openbox and xdotool).
+- `npm test` checks the file, zip, search and storage logic. `npm run test:app` and `node tests/features.e2e.js` drive the whole app (needs Python with Pillow; on Linux also Xvfb, openbox and xdotool).
 - `npm run dist` builds the Windows installer (needs NSIS).
 
 Your files live in `Nexus Library` in your user folder. Icons and settings live in `%APPDATA%\Nexus Dashboard`.
 The frozen state only exists in memory (`freeze` in `electron/main.js`), so a restart is always unfrozen.
+
+## Where things are
+
+- `electron/`: `main.js` (windows, sidebar, freeze, everything the pages can ask for), `library.js` (files; an address like `@id/sub` is a real folder shown under This PC), `win32.js` (staying on top and blocking input on Windows), `web.js` (search engines and browsers), `store.js` (all settings and their defaults).
+- `src/`: one file per page, `Tabs.jsx` (tabs and the sliding light), `Backdrop.jsx` (the moving background), `theme.js` (scenes and colors).
+
+A new setting needs a default in `store.js` and a row in `Settings.jsx`.
 
 ## Updates
 

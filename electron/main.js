@@ -24,7 +24,7 @@ else app.whenReady().then(start);
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'nexus', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } }]);
 
-let page = 'home', onFlushed = null, updater, reallyQuit = false;
+let tabNow = 'home', onFlushed = null, updater, reallyQuit = false;
 const quitNexus = () => { reallyQuit = true; mainWin.close(); };
 let store, lib, tray, mainWin, barWin, quitting = false;
 const index = new SearchIndex();
@@ -550,9 +550,9 @@ function cpuLoad() {
 
 const api = {
   state: () => store.view(),
-  atPage: (p) => { page = String(p); send(barWin, 'page', page); },
+  atPage: (p) => { tabNow = String(p); send(barWin, 'page', tabNow); },
   peek: async (rel) => { const f = await fsp.open(lib.abs(rel)); try { const b = Buffer.alloc(6000); const { bytesRead } = await f.read(b, 0, 6000, 0); const t = b.subarray(0, bytesRead); return t.includes(0) ? null : t.toString('utf8'); } finally { await f.close(); } },
-  info: () => ({ page, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
+  info: () => ({ page: tabNow, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
   system: async () => {
     const d = await fsp.statfs(lib.root);
     return { cpu: cpuLoad(), mem: 1 - os.freemem() / os.totalmem(), memTotal: os.totalmem(), disk: 1 - d.bavail / d.blocks, diskFree: d.bavail * d.bsize, up: os.uptime() };

@@ -1,7 +1,10 @@
-import { useEffect, useState } from 'react';
-import { Download, ExternalLink, FolderOpen, FolderPlus, KeyRound, RefreshCw, Snowflake, X } from 'lucide-react';
-import { ACCENTS, bytes, call, nx, useNexus } from './lib.jsx';
-import { Btn, Modal, Seg, Switch } from './ui.jsx';
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowUp, Database, Download, ExternalLink, Eye, EyeOff, FileText, Folder, FolderOpen, FolderPlus, House, ImagePlus, Images, KeyRound, Keyboard, Palette, PanelLeft, Pencil, Plus, RefreshCw, RotateCcw, Search, SlidersHorizontal, Snowflake, Trash2, Upload, X } from 'lucide-react';
+import { KIND, bytes, call, nx, useLoad, useNexus } from './lib.jsx';
+import { ACCENTS, SCENES, accentOf } from './theme.js';
+import { LightNav, TabArt, removeTab, tabName } from './Tabs.jsx';
+import { FileOptions } from './Files.jsx';
+import { Btn, Modal, Pick, Seg, Slider, Switch } from './ui.jsx';
 
 export function PinDialog({ onClose, thenFreeze }) {
   const { state, toast, run } = useNexus();
@@ -27,59 +30,132 @@ export function PinDialog({ onClose, thenFreeze }) {
 }
 
 const Row = ({ title, note, children }) => <div className="set-row"><div><b>{title}</b>{note && <small>{note}</small>}</div>{children}</div>;
+const Group = ({ title, children }) => <section className="card set"><h2>{title}</h2>{children}</section>;
+
+const useSave = () => { const { state, run } = useNexus(); return [state.settings, (p) => run(() => call('settings', p))]; };
+function Flip({ k, title, note, of }) { const [s, save] = useSave(); return <Row title={title} note={note}><Switch label={title} on={of ? s[of][k] : s[k]} onChange={(v) => save(of ? { [of]: { [k]: v } } : { [k]: v })} /></Row>; }
+function Choice({ k, title, note, options }) { const [s, save] = useSave(); return <Row title={title} note={note}><Seg label={title} value={s[k]} onChange={(v) => save({ [k]: v })} options={options} /></Row>; }
+
+/** Press a key combination to set a shortcut. */
+function Hotkey({ value, onChange, label }) {
+  const [on, set] = useState(false);
+  const show = (v) => v.replace('Control', 'Ctrl').split('+').map((k) => <kbd key={k}>{k}</kbd>);
+  const key = (e) => {
+    e.preventDefault(); e.stopPropagation();
+    if (e.key === 'Escape') return set(false);
+    if (['Control', 'Alt', 'Shift', 'Meta'].includes(e.key)) return;
+    const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift'].filter(Boolean), k = e.code === 'Space' ? 'Space' : /^Key|^Digit/.test(e.code) ? e.code.slice(-1) : /^F\d+$/.test(e.key) || /^(Home|End|Insert|PageUp|PageDown)$/.test(e.key) ? e.key : null;
+    if (!k || (!mods.some((m) => m !== 'Shift') && !/^F\d+$/.test(k))) return;
+    set(false); onChange([...mods, k].join('+'));
+  };
+  return <div className="row tight"><button type="button" className={'hotkey' + (on ? ' on' : '')} aria-label={`${label}, ${value || 'off'}`} onClick={() => set(true)} onBlur={() => set(false)} onKeyDown={on ? key : undefined}>{on ? 'Press the keys' : value ? show(value) : 'Off'}</button>{value && <button className="icon-btn" aria-label={`Turn off: ${label}`} title="Turn off" onClick={() => onChange('')}><X size={14} /></button>}</div>;
+}
+
+function Text({ value, onSave, label, ...p }) {
+  const [v, set] = useState(value);
+  useEffect(() => { set(value); }, [value]);
+  return <input className="inp" value={v} onChange={(e) => set(e.target.value)} onBlur={() => v.trim() !== value && onSave(v.trim())} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} aria-label={label} spellCheck={false} {...p} />;
+}
+
+function Storage() {
+  const { run, toast } = useNexus();
+  const [s, load] = useLoad(() => call('storage'), []);
+  if (!s || s.error) return <p className="none">Adding it up…</p>;
+  const kinds = Object.entries(s.kinds).sort((a, b) => b[1].size - a[1].size), sum = kinds.reduce((a, [, k]) => a + k.size, 0);
+  return <><Row title={`Your library uses ${bytes(sum)}`} note={kinds.length ? undefined : 'Nothing in it yet.'} />
+    {sum > 0 && <><div className="usage" aria-hidden>{kinds.map(([k, v]) => <i key={k} style={{ flex: v.size, background: (KIND[k] || KIND.file)[2] }} />)}</div><ul className="legend">{kinds.map(([k, v]) => <li key={k}><i style={{ background: (KIND[k] || KIND.file)[2] }} />{(KIND[k] || KIND.file)[1]}<em>{bytes(v.size)}</em></li>)}</ul></>}
+    <Row title="Thumbnails" note={`${bytes(s.cache)} of small previews. They are made again when needed.`}><Btn onClick={() => run(async () => { await call('clearCache'); toast('Thumbnails cleared.'); load(); })}>Clear</Btn></Row></>;
+}
 
 function Updates({ version }) {
   const { run } = useNexus();
   const [u, set] = useState({ status: 'idle' });
   useEffect(() => { call('updateState').then(set); return nx.on('update', set); }, []);
   const note = {
-    idle: 'Looks for a newer version on GitHub. Nexus only checks when you ask.', checking: 'Searching…', current: 'You have the newest version.',
+    idle: 'Looks for a newer version on GitHub.', checking: 'Searching…', current: 'You have the newest version.',
     none: 'No versions have been published on GitHub yet.', error: u.message, available: `Version ${u.version} is ready${u.size ? `, ${bytes(u.size)}` : ''}.`,
     downloading: `Downloading version ${u.version}, ${Math.round((u.done || 0) * 100)}%`, ready: 'Opening the installer. Nexus will close.',
   }[u.status];
   const has = ['available', 'downloading', 'ready'].includes(u.status);
   return (
-    <section><h2>Updates</h2>
+    <Group title="Updates">
       <div className="set-row"><div role="status"><b>Nexus {version}</b><small className={u.status === 'error' ? 'err' : ''}>{note}</small></div>
         <div className="row">{has ? <><Btn icon={ExternalLink} onClick={() => run(() => call('updatePage'))}>View on GitHub</Btn>{u.canInstall && <Btn icon={Download} kind="primary" disabled={u.status !== 'available'} onClick={() => run(() => call('installUpdate'))}>Download and install</Btn>}</>
           : <Btn icon={RefreshCw} disabled={u.status === 'checking'} onClick={() => run(() => call('checkUpdates'))}>Search for updates</Btn>}</div></div>
       {u.status === 'downloading' && <div className="bar-line"><b style={{ width: `${(u.done || 0) * 100}%` }} /></div>}
       {has && u.notes && <pre className="notes">{u.notes}</pre>}
-    </section>
+    </Group>
   );
 }
 
+const SECTIONS = [
+  ['general', 'General', SlidersHorizontal, 'name start windows close launch delete confirm greeting'], ['look', 'Appearance', Palette, 'theme scene colors accent glow motion animation glass corners text size wallpaper background picture'],
+  ['home', 'Home page', House, 'clock seconds 24-hour calendar photos tasks week icons float greeting cards'], ['sidebar', 'Sidebar and tabs', PanelLeft, 'side screen monitor above opacity rename image add tab order hide'],
+  ['search', 'Search and web', Search, 'google brave browser prefix address engine folders text inside'], ['files', 'Files and This PC', Folder, 'view sort group hidden extensions click preview tree sync folder drive zip'],
+  ['gallery', 'Gallery', Images, 'thumbnail size slideshow number'], ['docs', 'Documents', FileText, 'font size page width spelling dark white paper'],
+  ['freeze', 'Freeze and security', Snowflake, 'passcode lock pin idle away message screen saver'], ['keys', 'Shortcuts', Keyboard, 'keys hotkey keyboard'],
+  ['updates', 'Updates', RefreshCw, 'version github check'], ['data', 'Storage and backup', Database, 'export import restore reset library cache thumbnails space'],
+];
+
 export default function Settings({ route }) {
-  const { state, run } = useNexus();
-  const s = state.settings;
+  const nexus = useNexus(), { state, run, toast, confirm, editTab, go } = nexus;
+  const s = state.settings, h = s.home;
+  const [at, setAt] = useState(route.ask === 'pin' ? 'freeze' : route.section || 'general');
+  const [q, setQ] = useState('');
   const [pin, setPin] = useState(route.ask === 'pin' ? 'freeze' : null);
-  const [name, setName] = useState(s.name);
   const [info, setInfo] = useState(null);
-  useEffect(() => { const f = () => call('info').then(setInfo); f(); return nx.on('indexed', f); }, []);
-  useEffect(() => { if (route.ask === 'pin') setPin('freeze'); }, [route]);
+  const [screens, setScreens] = useState([]);
+  const pane = useRef();
+  useEffect(() => { const f = () => call('info').then(setInfo); f(); call('displays').then(setScreens); return nx.on('indexed', f); }, []);
+  useEffect(() => { if (route.ask === 'pin') { setAt('freeze'); setPin('freeze'); } }, [route]);
+  useEffect(() => { pane.current?.scrollTo(0, 0); }, [at]);
   const save = (p) => run(() => call('settings', p));
+  const found = SECTIONS.filter(([, t, , words]) => !q.trim() || q.toLowerCase().trim().split(/\s+/).every((w) => (t + ' ' + words).toLowerCase().includes(w)));
+  useEffect(() => { if (q.trim() && found.length && !found.some((f) => f[0] === at)) setAt(found[0][0]); }, [q]);
+  const shift = (t, d) => { const a = state.tabs.map((x) => x.id), i = a.indexOf(t.id); a.splice(i, 1); a.splice(i + d, 0, t.id); run(() => call('orderTabs', a)); };
+  const browserNow = info && (s.browser === 'auto' ? (info.browsers.some((b) => b.id === 'brave') ? 'Brave was found, so it is used.' : 'Brave was not found, so your Windows default is used.') : undefined);
+
+  const body = {
+    general: () => <><Group title="You"><Row title="Your name" note="Used in the greeting on the home page."><Text label="Your name" value={s.name} maxLength={40} onSave={(v) => save({ name: v })} /></Row></Group>
+      <Group title="Starting up"><Flip k="launchAtLogin" title="Start Nexus with Windows" /><Choice k="startIn" title="Open as" options={[['dashboard', 'Dashboard'], ['sidebar', 'Sidebar']]} /><Row title="First page"><Pick label="First page" value={s.startPage} onChange={(v) => save({ startPage: v })} options={state.tabs.filter((t) => t.type === 'page' && !t.hidden).map((t) => [t.id, tabName(t)])} /></Row></Group>
+      <Group title="Behavior"><Choice k="onClose" title="The close button" note="The tray icon near the Windows clock always has a real Quit." options={[['quit', 'Quits'], ['sidebar', 'Shrinks'], ['tray', 'Hides']]} /><Choice k="afterLaunch" title="After opening a program" options={[['stay', 'Stay open'], ['sidebar', 'Shrink'], ['minimize', 'Minimize']]} /><Flip k="confirmDelete" title="Ask before deleting" note="Deleted files always go to the Recycle Bin." /></Group></>,
+    look: () => <><Group title="Scene"><div className="scenes">{Object.entries(SCENES).map(([k, [t, c, a]]) => <button key={k} aria-pressed={s.scene === k} onClick={() => save({ scene: k, accent: a, accentCustom: '' })}><i style={{ background: `radial-gradient(60% 90% at 15% 20%, ${c[0]}, transparent 70%), radial-gradient(60% 90% at 85% 25%, ${c[1]}, transparent 70%), radial-gradient(70% 80% at 70% 95%, ${c[2]}, transparent 70%), radial-gradient(60% 80% at 20% 95%, ${c[3]}, transparent 70%), #05070b` }} /><b>{t}</b></button>)}</div>
+        <Row title="Light color" note="For the sliding light, buttons and highlights."><div className="swatches">{Object.entries(ACCENTS).map(([k, [t, c]]) => <button key={k} style={{ '--c': c }} aria-pressed={!s.accentCustom && s.accent === k} aria-label={t} title={t} onClick={() => save({ accent: k, accentCustom: '' })} />)}<label className="custom" title="Your own color" style={{ '--c': s.accentCustom || '#888' }} data-on={!!s.accentCustom}><input type="color" aria-label="Your own color" value={accentOf(s)} onChange={(e) => save({ accentCustom: e.target.value })} /></label></div></Row></Group>
+      <Group title="Background"><Choice k="motion" title="Movement" note="Off also saves battery." options={[['full', 'Full'], ['calm', 'Calm'], ['off', 'Off']]} /><Row title="Brightness of the lights"><Slider label="Brightness of the lights" min={.3} max={1.6} step={.1} value={s.glow} onChange={(v) => save({ glow: v })} show={(v) => `${Math.round(v * 100)}%`} /></Row>
+        <Row title="Your own picture" note="Shown instead of the moving lights."><div className="row">{s.wallpaper && <Btn onClick={() => run(() => call('setWallpaper', true))}>Remove</Btn>}<Btn icon={ImagePlus} onClick={() => run(() => call('setWallpaper'))}>Choose picture</Btn></div></Row>{s.wallpaper && <Row title="Darken the picture"><Slider label="Darken the picture" min={0} max={.9} step={.05} value={s.dim} onChange={(v) => save({ dim: v })} show={(v) => `${Math.round(v * 100)}%`} /></Row>}</Group>
+      <Group title="Panels and text"><Flip k="glass" title="Glass panels" note="Lets the background shine through. Turn it off on a slow computer." /><Choice k="corners" title="Corners" options={[['round', 'Round'], ['soft', 'Soft'], ['sharp', 'Sharp']]} /><Choice k="textSize" title="Size of everything" options={[[.9, 'Small'], [1, 'Normal'], [1.1, 'Large'], [1.25, 'Largest']]} /></Group></>,
+    home: () => <><Group title="Clock"><Choice k="clock24" title="Time" options={[[false, '12-hour'], [true, '24-hour']]} /><Flip k="seconds" title="Show seconds" /><Flip of="home" k="greeting" title="Greeting" /></Group>
+      <Group title="Icons"><Row title="Icon size"><Slider label="Icon size" min={.8} max={1.3} step={.1} value={h.iconSize} onChange={(v) => save({ home: { iconSize: v } })} show={(v) => `${Math.round(v * 100)}%`} /></Row><Flip of="home" k="float" title="Icons float gently" /></Group>
+      <Group title="Cards">{[['system', 'Your computer'], ['week', 'Your week', 'How many things you opened from Nexus each day. Only kept on this computer.'], ['tasks', 'Tasks'], ['calendar', 'Calendar'], ['spotlight', 'Latest photos'], ['recent', 'Pick up again']].map(([k, t, n]) => <Flip key={k} of="home" k={k} title={t} note={n} />)}</Group></>,
+    sidebar: () => <><Group title="Tabs"><p className="lead">These are in both the full and the shrunken sidebar. Right-click a tab in the sidebar for the same choices.</p><ul className="tab-list">{state.tabs.map((t, i) => <li key={t.id} className={t.hidden ? 'faint' : ''}><span className="kind"><TabArt tab={t} size={18} /></span><b>{tabName(t)}</b><small>{{ page: 'Built in', board: 'Page of icons', folder: t.target, link: t.target, program: t.target }[t.type]}</small>
+        <button className="icon-btn" aria-label={`Move ${tabName(t)} up`} disabled={!i} onClick={() => shift(t, -1)}><ArrowUp size={15} /></button><button className="icon-btn" aria-label={`Move ${tabName(t)} down`} disabled={i === state.tabs.length - 1} onClick={() => shift(t, 1)}><ArrowDown size={15} /></button><button className="icon-btn" aria-label={`Edit ${tabName(t)}`} title="Rename or change image" onClick={() => editTab(t)}><Pencil size={15} /></button><button className="icon-btn" aria-label={`${t.hidden ? 'Show' : 'Hide'} ${tabName(t)}`} title={t.hidden ? 'Show' : 'Hide'} onClick={() => run(() => call('saveTab', { ...t, hidden: !t.hidden }))}>{t.hidden ? <EyeOff size={15} /> : <Eye size={15} />}</button>{t.type !== 'page' && <button className="icon-btn" aria-label={`Remove ${tabName(t)}`} title="Remove" onClick={() => removeTab(t, { ...nexus, go: () => {} })}><Trash2 size={15} /></button>}</li>)}</ul><Row title="Add your own"><Btn icon={Plus} kind="primary" onClick={() => editTab({})}>Add a tab</Btn></Row></Group>
+      <Group title="Shrunken sidebar"><Choice k="sidebarSide" title="Side of the screen" options={[['left', 'Left'], ['right', 'Right']]} />{screens.length > 1 && <Row title="Screen"><Pick label="Screen" value={s.sidebarDisplay} onChange={(v) => save({ sidebarDisplay: v })} options={[['primary', 'Main screen'], ...screens.map((d) => [d.id, d.name])]} /></Row>}<Flip k="sidebarOnTop" title="Stay above other windows" note="A game in exclusive fullscreen still covers it. Borderless fullscreen works." /><Flip k="sidebarHover" title="Open wide when the mouse is over it" /><Row title="Solidness"><Slider label="Solidness" min={.4} max={1} step={.05} value={s.sidebarOpacity} onChange={(v) => save({ sidebarOpacity: v })} show={(v) => `${Math.round(v * 100)}%`} /></Row><Flip k="sidebarClock" title="Show the clock" /><Flip k="sidebarNav" title="Show the tabs" /><Flip k="sidebarApps" title="Show your program icons" /></Group></>,
+    search: () => <><Group title="Web search"><Row title="Search with"><Pick label="Search with" value={s.engine} onChange={(v) => save({ engine: v })} options={[...Object.entries(info?.engines || { google: 'Google' }), ['custom', 'My own address']]} /></Row>
+        {s.engine === 'custom' && <Row title="Address" note="What you type is added to the end, or put where you write %s."><Text label="Search address" value={s.engineUrl} placeholder="https://www.google.com/search?q=" onSave={(v) => save({ engineUrl: v })} /></Row>}
+        <Row title="Open in" note={browserNow}><div className="row"><Pick label="Open in" value={['auto', 'default'].includes(s.browser) || info?.browsers.some((b) => b.id === s.browser) ? s.browser : 'own'} onChange={(v) => (v === 'own' ? run(() => call('pickBrowser')) : save({ browser: v }))} options={[['auto', 'Brave if installed'], ['default', 'Windows default'], ...(info?.browsers || []).map((b) => [b.id, b.name]), ['own', 'Another program…']]} /></div></Row>
+        <Choice k="searchMode" title="The search bar starts on" note="Ctrl+Enter always searches the web." options={[['nexus', 'This computer'], ['web', 'The web']]} /></Group>
+      <Group title="Searching this computer"><Flip k="searchContent" title="Look inside text files and documents" /><Row title="Folders to search" note={`Your library, This PC folders and programs are always included.${info ? ` ${info.indexed.toLocaleString()} items are searchable now.` : ''}`}><Btn icon={FolderPlus} onClick={() => run(() => call('addSearchFolder'))}>Add folder</Btn></Row>
+        <ul className="paths">{s.searchFolders.map((f) => <li key={f}><span>{f}</span><button className="icon-btn" aria-label={`Stop searching ${f}`} onClick={() => run(() => call('removeSearchFolder', f))}><X size={15} /></button></li>)}</ul></Group></>,
+    files: () => <><Group title="How folders look"><p className="lead">The same choices are under Options on every folder.</p><div className="opt-grid"><FileOptions /></div></Group>
+      <Group title="This PC"><Row title="Folders shown in Nexus" note="Your real folders. Removing one here never deletes anything."><Btn icon={FolderPlus} onClick={() => run(() => call('syncFolders'))}>Add folder</Btn></Row><ul className="paths">{state.synced.map((f) => <li key={f.id}><span>{f.path}</span><button className="icon-btn" aria-label={`Stop showing ${f.path}`} onClick={() => run(() => call('unsyncFolder', f.id))}><X size={15} /></button></li>)}</ul></Group>
+      <Group title="Library"><Row title="Library folder" note={info?.library}><Btn icon={FolderOpen} onClick={() => run(() => call('openLibrary'))}>Open in Explorer</Btn></Row><Flip k="keepZips" title="Keep the original .zip after unpacking" note="A copy is stored in Files, under Zip archives." /></Group></>,
+    gallery: () => <Group title="Gallery"><Row title="Photo size"><Slider label="Photo size" min={120} max={340} step={10} value={s.tileSize} onChange={(v) => save({ tileSize: v })} show={(v) => `${v} px`} /></Row><Choice k="numbering" title="Numbers on photos" note="Automatic shows them when the file names are numbered." options={[['auto', 'Automatic'], ['always', 'Always'], ['never', 'Never']]} /><Row title="Slideshow speed"><Slider label="Slideshow speed" min={2} max={20} value={s.slideSeconds} onChange={(v) => save({ slideSeconds: v })} show={(v) => `${v} sec`} /></Row></Group>,
+    docs: () => <Group title="Documents"><Choice k="paper" title="Page color" options={[['dark', 'Dark'], ['light', 'White']]} /><Row title="Normal font"><Pick label="Normal font" value={s.docFont} onChange={(v) => save({ docFont: v })} options={[['', 'Figtree'], ['Calibri', 'Calibri'], ['Arial', 'Arial'], ['Georgia', 'Georgia'], ["'Times New Roman'", 'Times New Roman'], ["'Lora Variable'", 'Lora'], ["'Segoe UI'", 'Segoe UI']]} /></Row><Row title="Normal text size"><Slider label="Normal text size" min={12} max={24} value={s.docSize} onChange={(v) => save({ docSize: v })} show={(v) => `${v} px`} /></Row><Row title="Page width"><Slider label="Page width" min={600} max={1400} step={20} value={s.pageWidth} onChange={(v) => save({ pageWidth: v })} show={(v) => `${v} px`} /></Row><Flip k="spellcheck" title="Underline spelling mistakes" note="Applies to documents you open from now on." /></Group>,
+    freeze: () => <><Group title="Passcode"><Row title="Passcode" note={state.hasPin ? 'Set. The passcode itself is never stored, only a scrambled check of it.' : 'Needed before you can freeze the screen.'}><Btn icon={KeyRound} onClick={() => setPin('set')}>{state.hasPin ? 'Change passcode' : 'Set passcode'}</Btn></Row><Row title="Freeze now" note={s.keys.freeze ? `${s.keys.freeze.replace('Control', 'Ctrl')} does the same from anywhere.` : undefined}><Btn icon={Snowflake} onClick={() => run(() => call('freeze'))}>Freeze screen</Btn></Row>
+        <Row title="Freeze by itself" note={state.hasPin ? 'When the mouse and keyboard have not been touched.' : 'Set a passcode first.'}><Pick label="Freeze by itself" value={String(s.freezeIdle)} onChange={(v) => save({ freezeIdle: +v })} options={[['0', 'Never'], ...[2, 5, 10, 15, 30, 60].map((n) => [String(n), `After ${n} minutes`])]} /></Row></Group>
+      <Group title="While frozen"><Choice k="freezeStyle" title="Show" options={[['aurora', 'Moving lights'], ['desktop', 'My desktop, held still']]} /><Flip k="freezeClock" title="Show the time" /><Row title="Message" note="For example: Back in ten minutes."><Text label="Message" value={s.freezeText} maxLength={80} onSave={(v) => save({ freezeText: v })} /></Row></Group></>,
+    keys: () => <><Group title="From anywhere in Windows"><Row title="Switch between dashboard and sidebar"><Hotkey label="Switch between dashboard and sidebar" value={s.keys.toggle} onChange={(v) => save({ keys: { toggle: v } })} /></Row><Row title="Freeze the screen"><Hotkey label="Freeze the screen" value={s.keys.freeze} onChange={(v) => save({ keys: { freeze: v } })} /></Row></Group>
+      <Group title="Inside Nexus"><dl className="keys">{[['Ctrl+K', 'Search'], ['Ctrl+Enter', 'In the search bar: search the web'], ['Ctrl+N', 'New document'], ['F11', 'Fullscreen on or off'], ['Alt+Left, Alt+Right', 'In folders: back and forward'], ['Alt+Up', 'In folders: up one folder'], ['Ctrl+L', 'In folders: type an address'], ['Ctrl+Shift+N', 'In folders: new folder'], ['F2', 'In folders: rename'], ['Ctrl+X, Ctrl+C, Ctrl+V', 'In folders: cut, copy, paste'], ['Alt+Enter', 'In folders: properties']].map(([k, t]) => <div key={k}><dt>{k.split(', ').map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{t}</dd></div>)}</dl></Group></>,
+    updates: () => <><Updates version={info?.version} /><Group title="Automatic"><Flip k="updateOnStart" title="Look for updates when Nexus starts" note="Only looks. Nothing is installed until you say so." /></Group></>,
+    data: () => <><Group title="Storage"><Storage /></Group>
+      <Group title="Backup"><Row title="Save a backup" note="Settings, icons, tabs, tasks and pins in one file. Your library files and passcode are not in it."><Btn icon={Download} onClick={() => run(async () => { const f = await call('backup'); if (f) toast('Backup saved to ' + f); })}>Save backup</Btn></Row><Row title="Restore a backup" note="Replaces your current settings, icons, tabs and tasks."><Btn icon={Upload} onClick={() => run(async () => { if (await call('restore')) toast('Backup restored.'); })}>Choose file</Btn></Row></Group>
+      <Group title="Start over"><Row title="Reset settings" note="Your icons, tabs, files and passcode stay."><Btn kind="danger" icon={RotateCcw} onClick={() => confirm({ title: 'Reset all settings?', text: 'Colors, home page, sidebar, search and shortcuts go back to how they started. Your icons, tabs, files and passcode stay.', ok: 'Reset settings', onDone: () => run(async () => { await call('resetSettings'); toast('Settings are back to how they started.'); }) })}>Reset</Btn></Row></Group></>,
+  }[at];
   return (
-    <div className="page settings"><header className="page-head"><div><h1>Settings</h1></div></header>
-      <section><h2>Look</h2>
-        <Row title="Your name" note="Used in the greeting on the home page."><input className="inp" value={name} onChange={(e) => setName(e.target.value)} onBlur={() => name !== s.name && save({ name: name.trim() })} aria-label="Your name" /></Row>
-        <Row title="Glow color"><div className="swatches">{Object.entries(ACCENTS).map(([k, [t, c]]) => <button key={k} style={{ '--c': c }} aria-pressed={s.accent === k} aria-label={t} title={t} onClick={() => save({ accent: k })} />)}</div></Row>
-        <Row title="Clock"><Seg label="Clock" value={s.clock24} onChange={(v) => save({ clock24: v })} options={[[false, '12-hour'], [true, '24-hour']]} /></Row></section>
-      <section><h2>Freeze</h2>
-        <Row title="Passcode" note={state.hasPin ? 'Set. The passcode itself is never stored, only a scrambled check of it.' : 'Needed before you can freeze the screen.'}><Btn icon={KeyRound} onClick={() => setPin('set')}>{state.hasPin ? 'Change passcode' : 'Set passcode'}</Btn></Row>
-        <Row title="While frozen, show"><Seg label="While frozen, show" value={s.freezeStyle} onChange={(v) => save({ freezeStyle: v })} options={[['aurora', 'Screen saver'], ['desktop', 'My desktop, held still']]} /></Row>
-        <Row title="Freeze now" note="Ctrl+Alt+L does the same from anywhere."><Btn icon={Snowflake} onClick={() => run(() => call('freeze'))}>Freeze screen</Btn></Row></section>
-      <section><h2>Sidebar and start-up</h2>
-        <Row title="Sidebar side"><Seg label="Sidebar side" value={s.sidebarSide} onChange={(v) => save({ sidebarSide: v })} options={[['left', 'Left'], ['right', 'Right']]} /></Row>
-        <Row title="Keep the sidebar above other windows"><Switch label="Keep the sidebar above other windows" on={s.sidebarOnTop} onChange={(v) => save({ sidebarOnTop: v })} /></Row>
-        <Row title="Start Nexus with Windows"><Switch label="Start Nexus with Windows" on={s.launchAtLogin} onChange={(v) => save({ launchAtLogin: v })} /></Row>
-        <Row title="Open as"><Seg label="Open as" value={s.startIn} onChange={(v) => save({ startIn: v })} options={[['dashboard', 'Dashboard'], ['sidebar', 'Sidebar']]} /></Row></section>
-      <section><h2>Search and storage</h2>
-        <Row title="Folders to search" note={`Your library and installed programs are always included.${info ? ` ${info.indexed.toLocaleString()} items are searchable now.` : ''}`}><Btn icon={FolderPlus} onClick={() => run(() => call('addSearchFolder'))}>Add folder</Btn></Row>
-        <ul className="paths">{s.searchFolders.map((f) => <li key={f}><span>{f}</span><button className="icon-btn" aria-label={`Stop searching ${f}`} onClick={() => run(() => call('removeSearchFolder', f))}><X size={15} /></button></li>)}</ul>
-        <Row title="Keep the original .zip after unpacking" note="A copy is stored in Files, under Zip archives."><Switch label="Keep the original .zip after unpacking" on={s.keepZips} onChange={(v) => save({ keepZips: v })} /></Row>
-        <Row title="Library folder" note={info?.library}><Btn icon={FolderOpen} onClick={() => run(() => call('openLibrary'))}>Open in Explorer</Btn></Row></section>
-      <Updates version={info?.version} />
-      <section><h2>Shortcuts</h2><dl className="keys">{[['Ctrl+Alt+Space', 'Switch between dashboard and sidebar, from anywhere'], ['Ctrl+Alt+L', 'Freeze the screen, from anywhere'], ['Ctrl+K', 'Search'], ['Ctrl+N', 'New document'], ['F11', 'Fullscreen on or off']].map(([k, t]) => <div key={k}><dt><kbd>{k}</kbd></dt><dd>{t}</dd></div>)}</dl></section>
+    <div className="page settings">
+      <aside><h1>Settings</h1><label className="search-bar small"><Search size={15} aria-hidden /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a setting" aria-label="Find a setting" /></label>
+        <LightNav active={at} className="set-nav" aria-label="Settings sections">{found.map(([k, t, I]) => <button key={k} data-tab={k} className={at === k ? 'on' : ''} aria-current={at === k ? 'page' : undefined} onClick={() => setAt(k)}><I size={17} strokeWidth={1.7} />{t}</button>)}{!found.length && <p className="none">No setting matches.</p>}</LightNav></aside>
+      <div className="set-pane" ref={pane}>{body()}</div>
       {pin && <PinDialog thenFreeze={pin === 'freeze'} onClose={() => setPin(null)} />}
     </div>
   );

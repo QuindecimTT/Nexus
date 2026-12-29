@@ -189,7 +189,7 @@ function Editor({ rel, file, onRenamed }) {
     ...(md && { contentType: 'markdown' }),
     autofocus: 'start',
     editorProps: {
-      attributes: { class: 'prose' + (plain ? ' mono' : ''), spellcheck: 'true' },
+      attributes: { class: 'prose' + (plain ? ' mono' : ''), spellcheck: String(state.settings.spellcheck) },
       handlePaste: (v, e) => insert([...e.clipboardData.files]),
       handleDrop: (v, e, s, moved) => (moved ? false : insert([...e.dataTransfer.files])),
       handleClick: (v, pos, e) => { const a = e.target.closest('a'); if (a && e.ctrlKey) { window.open(a.href); return true; } return false; },
@@ -254,7 +254,7 @@ export default function Docs({ route }) {
   }, [route.doc, nonce]);
   const list = (Array.isArray(docs) ? docs : []).filter((d) => d.name.toLowerCase().includes(q.toLowerCase()));
   const [over, drop] = useDrop((p) => run(async () => { const n = await call('import', p, 'Documents'); toast(`${n.length} added to Documents.`); reload(); }));
-  const ctx = (e, d) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', FileText, () => go({ page: 'docs', doc: d.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename document', label: 'Name', value: docTitle(d.name), onDone: (v) => run(async () => { const to = await call('rename', d.rel, v + d.name.slice(d.name.lastIndexOf('.'))); reload(); if (route.doc === d.rel) go({ page: 'docs', doc: to }); }) })], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', d.rel))], null, ['Delete', Trash2, () => confirm({ title: `Delete “${docTitle(d.name)}”?`, text: 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { if (route.doc === d.rel) go({ page: 'docs' }); await call('trash', [d.rel]); reload(); }) }), true]] }); };
+  const ctx = (e, d) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', FileText, () => go({ page: 'docs', doc: d.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename document', label: 'Name', value: docTitle(d.name), onDone: (v) => run(async () => { const to = await call('rename', d.rel, v + d.name.slice(d.name.lastIndexOf('.'))); reload(); if (route.doc === d.rel) go({ page: 'docs', doc: to }); }) })], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', d.rel))], null, ['Delete', Trash2, () => confirm({ trash: true, title: `Delete “${docTitle(d.name)}”?`, text: 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { if (route.doc === d.rel) go({ page: 'docs' }); await call('trash', [d.rel]); reload(); }) }), true]] }); };
   return (
     <div className="docs">
       <aside className={'doc-list' + (over ? ' dropping' : '')} {...drop}><header><h1>Documents</h1><Btn icon={FilePlus2} kind="primary" onClick={newDoc}>New</Btn></header>

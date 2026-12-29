@@ -46,7 +46,7 @@ function start(canvas, get) {
   const pr = gl.createProgram();
   for (const [type, text] of [[gl.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0, 1); }'], [gl.FRAGMENT_SHADER, FRAG]]) { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(pr, s); }
   gl.linkProgram(pr);
-  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) return null;
+  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('background: ' + gl.getAttachedShaders(pr).map((s) => gl.getShaderInfoLog(s)).join(' ')); return null; }
   gl.useProgram(pr);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, 'a'); gl.vertexAttribPointer(gl.getAttribLocation(pr, 'a'), 2, gl.FLOAT, false, 0, 0);
@@ -83,5 +83,5 @@ export function Backdrop({ settings: s }) {
   now.current = { colors: sceneOf(s), motion: s.motion === 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'calm' : s.motion, glow: s.glow };
   useEffect(() => { if (s.wallpaper || plain) return; const stop = start(ref.current, () => now.current); if (!stop) setPlain(true); return stop || undefined; }, [!!s.wallpaper, plain]);
   if (s.wallpaper) return <div className="wall" style={{ backgroundImage: `linear-gradient(rgb(4 6 10 / ${s.dim}), rgb(4 6 10 / ${s.dim})), url("nexus://icon/${s.wallpaper}")` }} />;
-  return plain ? <div className="aurora"><i /><i /><i /></div> : <canvas className="scene" ref={ref} aria-hidden />;
+  return plain ? <div className="aurora"><i /><i /><i /><i /></div> : <canvas className="scene" ref={ref} aria-hidden />;
 }

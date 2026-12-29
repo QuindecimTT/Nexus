@@ -19,7 +19,7 @@ const gh = http.createServer((q, r) => { if (q.url.endsWith('.exe')) return r.en
 const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).then(() => { throw new Error('took over a minute'); })]); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', String(e.stack).split('\n').slice(0, 18).join('\n     ')); process.exitCode = 1; } };
 const until = async (fn, ms = 6000) => { const t = Date.now(); for (;;) { const v = await fn(); if (v) return v; if (Date.now() - t > ms) throw new Error('timed out: ' + fn); await sleep(80); } };
 async function launch() {
-  app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', '.'], env: { ...process.env, NEXUS_TEST_DIR: dir, NEXUS_TEST_UPDATES: 'http://127.0.0.1:' + gh.address().port, NODE_OPTIONS: '' } });
+  app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', ...(WIN ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), '.'], env: { ...process.env, NEXUS_TEST_DIR: dir, NEXUS_TEST_UPDATES: 'http://127.0.0.1:' + gh.address().port, NODE_OPTIONS: '' } });
   app.on('window', (w) => { w.on('pageerror', (e) => errors.push(e.message)); w.on('console', (m) => m.type() === 'error' && errors.push(m.text())); });
   const w = await win('main'); w.setDefaultTimeout(7000); return w;
 }
@@ -111,6 +111,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     await nav('Settings'); await sleep(400); await shot('09-settings');
   });
   await step('search for updates finds, checks and downloads a release', async () => {
+    await p.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Updates' }).click();
     const btn = p.getByRole('button', { name: 'Search for updates' }), url = `http://127.0.0.1:${gh.address().port}/Nexus-Setup-9.1.0.exe`;
     const rel = (v, sha) => ({ tag_name: v, body: 'Faster search\nNew glow colors', assets: [{ name: 'Nexus-Setup-9.1.0.exe', size: setup.length, browser_download_url: url, digest: 'sha256:' + sha }] });
     const good = crypto.createHash('sha256').update(setup).digest('hex');
