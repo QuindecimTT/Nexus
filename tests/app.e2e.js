@@ -97,7 +97,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
   await step('markdown and text files survive an edit', async () => {
     fs.writeFileSync(lib('Documents/list.md'), '# Hi\n\n- a\n- b\n\n**bold** [x](https://a.b)\n'); await p.locator('.doc-list button', { hasText: 'list' }).click(); await p.locator('.ProseMirror h1', { hasText: 'Hi' }).waitFor(); assert.equal(await p.locator('.ProseMirror li').count(), 2);
     await p.locator('.ProseMirror h1').click(); await p.keyboard.press('End'); await sleep(150); await p.keyboard.type('!'); await sleep(1100); assert.match(fs.readFileSync(lib('Documents/list.md'), 'utf8'), /^# Hi!\n\n- a\n- b\n\n\*\*bold\*\* \[x\]\(https:\/\/a\.b\)/);
-    await p.locator('.doc-list button', { hasText: 'notes' }).click(); await until(async () => (await p.locator('.ProseMirror').innerText()).includes('milk')); await p.keyboard.type('* '); await sleep(1100); assert.equal(fs.readFileSync(lib('Files/Receipts/notes.txt'), 'utf8'), '* remember\nthe milk');
+    await p.locator('.doc-list button', { hasText: 'notes' }).click(); await until(async () => (await p.locator('.ProseMirror').innerText()).includes('milk')); await p.locator('.ProseMirror:focus').waitFor(); await sleep(100); await p.keyboard.type('* '); await sleep(1100); assert.equal(fs.readFileSync(lib('Files/Receipts/notes.txt'), 'utf8'), '* remember\nthe milk');
   });
   await step('home and search for "sword"', async () => {
     await call('settings', { name: 'Sam' }); await call('tasks', [{ text: 'Back up the photo drive' }, { text: 'Finish chapter two' }, { text: 'Update graphics driver', done: true }]);
@@ -147,18 +147,19 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     assert.equal(await call('sidebar').then(() => 'ran', (e) => /frozen/.test(e.message) && 'blocked'), 'blocked');
     await app.evaluate(({ app: a }) => a.quit()); await sleep(300); assert.ok(app.windows().includes(f));
     input.type('1111'); input.key('Return'); await f.getByText('not right').waitFor();
-    input.type('4821'); await sleep(150); await shot('14-freeze-pin', f); input.key('Return'); await until(() => !app.windows().includes(f));
+    input.type('4821'); await sleep(150); await shot('14-freeze-pin', f); input.key('Return'); await until(() => !app.windows().includes(f)); await sleep(300);
+    const b = await pos(); console.log('     mouse after', b); if (WIN) { const [q, r] = [JSON.parse(a), JSON.parse(b)]; assert.ok(Math.abs(q.x - r.x) < 3 && Math.abs(q.y - r.y) < 3, 'mouse is back where it was'); }
   });
   await step('five wrong tries make it wait', async () => {
     await call('settings', { freezeStyle: 'desktop' }); await call('freeze'); const f = await win('freeze'); await f.locator('.still').waitFor(); await sleep(500); await shot('15-freeze-desktop', f); for (let i = 0; i < 5; i++) await call('unfreeze', '0'); assert.equal((await call('unfreeze', '4821')).ok, false);
   });
   await step('killing Nexus while frozen starts it unfrozen, with everything kept', async () => {
-    app.process().kill('SIGKILL'); await sleep(900); p = await launch(); await p.getByRole('textbox', { name: 'Search' }).waitFor(); await sleep(1200);
+    process.kill(await app.evaluate(() => process.pid), 'SIGKILL'); await sleep(1500); p = await launch(); await p.getByRole('textbox', { name: 'Search' }).waitFor(); await sleep(1200);
     assert.ok(!app.windows().some((w) => w.url().includes('freeze'))); const s = await call('state'); assert.equal(s.apps.length, 16); assert.ok(s.hasPin); assert.ok(!JSON.stringify(s).includes('hash'));
   });
   await step('closing right after typing still saves', async () => {
     await p.keyboard.press('Control+n'); await p.locator('.ProseMirror').click(); await p.keyboard.type('last words'); await p.getByRole('button', { name: 'Close Nexus' }).click(); await until(() => fs.readFileSync(lib('Documents/Untitled.html'), 'utf8').includes('last words'));
   });
   console.log(errors.length ? 'page errors:\n' + [...new Set(errors)].join('\n') : 'no page errors'); console.log('shots in', shots);
-  await app.close().catch(() => {}); process.exit();
+  await Promise.race([app.close().catch(() => {}), sleep(5000)]); process.exit();
 })();

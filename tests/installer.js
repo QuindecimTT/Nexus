@@ -21,6 +21,8 @@ async function open() {
   assert.ok((await call('programs')).length > 0); console.log('ok   opens, reads icons and installed programs');
   await sleep(800); await app.close();
   execFileSync(setup, ['/S']); [app, p] = await open(); assert.equal((await call('state')).apps[0].name, 'Notepad'); await app.close(); console.log('ok   installing again keeps icons');
-  await sleep(1500); execFileSync(path.join(dir, 'Uninstall Nexus.exe'), ['/S', `_?=${dir}`]); assert.ok(!fs.existsSync(exe)); assert.ok(fs.existsSync(library)); for (const l of links) assert.ok(!fs.existsSync(l)); console.log('ok   uninstalls and leaves the library alone');
+  await sleep(1500); execFileSync(path.join(dir, 'Uninstall Nexus.exe'), ['/S']);
+  for (let i = 0; fs.existsSync(dir); i++) { if (i > 150) throw new Error('Still installed: ' + fs.readdirSync(dir)); await sleep(200); } // it works from a temporary copy of itself
+  assert.ok(fs.existsSync(library)); for (const l of links) assert.ok(!fs.existsSync(l)); console.log('ok   uninstalls and leaves the library alone');
   process.exit();
 })().catch((e) => { console.error(e); process.exit(1); });
