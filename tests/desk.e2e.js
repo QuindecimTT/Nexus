@@ -10,6 +10,7 @@ const until = async (fn, ms = 8000) => { const t = Date.now(); for (;;) { const 
 const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).then(() => { throw new Error('took over a minute'); })]); console.log('ok  ', name); } catch (e) { console.log('FAIL', name, '\n    ', String(e.stack).split('\n').slice(0, 14).join('\n     ')); process.exitCode = 1; } };
 (async () => {
   execFileSync(WIN ? 'python' : 'python3', ['tests/fixtures.py', dir]);
+  if (process.env.WM) require('child_process').spawn(process.env.WM, { stdio: 'ignore' });
   // Someone who already used 1.2: a Gallery folder, and things that point into it.
   for (const f of ['library/Gallery/Trip', 'library/Documents', 'library/Files', 'windows/Pictures', 'desktop/School', 'data']) fs.mkdirSync(at(f), { recursive: true });
   fs.copyFileSync(at('src/Harbor.jpg'), at('library/Gallery/Trip/one.jpg')); fs.copyFileSync(at('src/Harbor.jpg'), at('windows/Pictures/from windows.jpg')); fs.writeFileSync(at('desktop/Steam.lnk'), 'x'); fs.writeFileSync(at('desktop/Budget.xlsx'), 'x');
@@ -61,6 +62,17 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     await p.locator('.p-off').click(); assert.equal(await t(() => global.nexusTest.power), undefined); await p.getByRole('dialog').getByRole('button', { name: 'Shut down' }).click(); await until(async () => (await t(() => global.nexusTest.power)) === 'off'); await assert.rejects(call('power', 'constructor'), /Not allowed/);
     await p.getByLabel('Note', { exact: true }).fill('buy a lantern'); await until(async () => (await saved()).note === 'buy a lantern'); await sleep(2600); await shot('34-home');
     await nav('Make wide'); await p.locator('.rail.wide').waitFor(); await nav('Make narrow');
+  });
+  await step('the sidebar can be dragged, and shrinks to a circle that can sit anywhere', async () => {
+    await call('sidebar'); const s = await win('sidebar'), box = () => t(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('sidebar')).getBounds()), set = async () => (await saved()).settings;
+    await until(() => seen('sidebar')); await sleep(900); assert.equal((await box()).x, 0);
+    input.drag(50, 110, 650, 300); await until(async () => (await set()).sidebarOffset > 0); let v = await set(), b = await box(); assert.equal(v.sidebarSide, 'left'); assert.ok(Math.abs(v.sidebarOffset - 600) < 12 && b.x === v.sidebarOffset && b.y === 0, JSON.stringify([v.sidebarOffset, b])); assert.equal(await seen('main'), false, 'dragging is not a click');
+    input.drag(b.x + 50, 110, 1850, 110); await until(async () => (await set()).sidebarSide === 'right'); await sleep(300); b = await box(); assert.equal(b.x + b.width, 1920, 'settles against the other edge'); assert.equal((await set()).sidebarOffset, 0);
+    input.move(900, 900); await sleep(500); await s.getByRole('button', { name: 'Shrink to a circle' }).click(); await s.locator('.orb').waitFor(); await sleep(500); b = await box(); assert.equal(b.width, 96); assert.ok(b.x > 1750 && b.y < 60, JSON.stringify(b)); await s.screenshot({ path: path.join(shots, '35-circle.png'), omitBackground: true });
+    input.drag(b.x + 48, b.y + 48, 700, 800); await until(async () => (await saved()).orb); await sleep(200); b = await box(); assert.ok(Math.abs(b.x + 48 - 700) < 12 && Math.abs(b.y + 48 - 800) < 12, JSON.stringify(b)); assert.equal((await set()).sidebarOrb, true, 'a drag does not open it');
+    await call('dashboard'); await until(() => seen('main')); await call('sidebar'); await until(() => seen('sidebar')); await sleep(400); assert.deepEqual(await box(), b, 'it stays where it was put');
+    input.drag(700, 800); await s.locator('.dock').waitFor(); assert.equal((await set()).sidebarSide, 'left', 'opens at the side the circle is on'); assert.equal((await box()).width, 300);
+    await call('settings', { sidebarAutoOrb: true }); input.move(40, 500); await sleep(500); input.move(1000, 500); await s.locator('.orb').waitFor(); await call('settings', { sidebarAutoOrb: false, sidebarOrb: false }); await s.locator('.dock').waitFor(); await call('dashboard'); await until(() => seen('main'));
   });
   await step('the passcode enters itself, and freezing from the sidebar stays still', async () => {
     await call('setPin', '482193'); await call('settings', { freezeAuto: true }); await call('sidebar'); await until(() => seen('sidebar')); await sleep(600);

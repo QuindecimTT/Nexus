@@ -2,6 +2,7 @@
 Unicode true
 !include "MUI2.nsh"
 !include "x64.nsh"
+!include "FileFunc.nsh"
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\NexusDashboard"
 Name "Nexus"
 OutFile "release\Nexus-Setup-${VERSION}.exe"
@@ -21,6 +22,8 @@ VIAddVersionKey "LegalCopyright" ""
 !define MUI_FINISHPAGE_RUN_TEXT "Open Nexus now"
 !define MUI_WELCOMEPAGE_TITLE "Install Nexus"
 !define MUI_WELCOMEPAGE_TEXT "This puts Nexus on your computer, with a shortcut on your desktop and in the Start menu.$\r$\n$\r$\nClick Install to continue."
+; Opened by Nexus itself to update: there is nothing to ask.
+!define MUI_PAGE_CUSTOMFUNCTION_PRE SkipWhenUpdating
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -28,12 +31,29 @@ VIAddVersionKey "LegalCopyright" ""
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
 
+Function SkipWhenUpdating
+  ${GetParameters} $R0
+  ClearErrors
+  ${GetOptions} $R0 "/UPDATE" $R1
+  IfErrors +2 0
+  Abort
+FunctionEnd
+
+; Nexus needs a moment to close after it opens this setup, so wait up to 20 seconds before asking.
 !macro NOT_RUNNING
   retry:
+  StrCpy $1 0
+  again:
   IfFileExists "$INSTDIR\Nexus.exe" 0 free
   ClearErrors
   FileOpen $0 "$INSTDIR\Nexus.exe" a
   IfErrors 0 close
+  IntOp $1 $1 + 1
+  IntCmp $1 40 ask 0 ask
+  DetailPrint "Waiting for Nexus to close..."
+  Sleep 500
+  Goto again
+  ask:
   MessageBox MB_RETRYCANCEL|MB_ICONINFORMATION "Nexus is open. Close it, then click Retry." /SD IDCANCEL IDRETRY retry
   Abort
   close:

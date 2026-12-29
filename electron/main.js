@@ -10,7 +10,7 @@ const { Store, DEFAULTS, mergeSettings, mergeTabs } = require('./store');
 const web = require('./web');
 const { Library, kindOf, extOf, safeName, uniquePath, docHtml } = require('./library');
 const { SearchIndex } = require('./search');
-const { Updater, PAGE } = require('./updates');
+const { Updater, openSetup, PAGE } = require('./updates');
 const win32 = require('./win32');
 const icons = require('./icons');
 
@@ -231,7 +231,9 @@ function showMain(route) {
 // the part covered by the bar takes the mouse, so whatever is behind stays usable.
 
 const BAR = { slim: 76, wide: 256, margin: 12, win: 300 };
-let barPoll, barHover = false, barPinned = false, barHold = false;
+const ORB = { size: 96, r: 36 };
+let barPoll, barHover = false, barPinned = false, barHold = false, barDrag = null, restAt = 0;
+const orbOn = () => store.data.settings.sidebarOrb;
 
 function createSidebar() {
   barWin = new BrowserWindow({
@@ -243,16 +245,60 @@ function createSidebar() {
   barWin.loadURL(page('sidebar'));
   barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) quitNexus(); } });
   barWin.on('show', () => { clearInterval(barPoll); barPoll = setInterval(pollBar, 60); });
-  barWin.on('hide', () => { clearInterval(barPoll); barHover = false; send(barWin, 'hover', false); });
+  barWin.on('hide', () => { clearInterval(barPoll); barHover = false; dropBar(); send(barWin, 'hover', false); });
 }
 
 function placeSidebar() {
   if (!barWin || barWin.isDestroyed()) return;
   const want = store.data.settings.sidebarDisplay;
   const a = (screen.getAllDisplays().find((d) => String(d.id) === String(want)) || screen.getPrimaryDisplay()).workArea;
-  const right = store.data.settings.sidebarSide === 'right';
-  barWin.setBounds({ x: right ? a.x + a.width - BAR.win : a.x, y: a.y, width: BAR.win, height: a.height });
+  const { sidebarSide, sidebarOffset } = store.data.settings, off = Math.max(0, Math.min(sidebarOffset, a.width - BAR.win));
+  if (orbOn()) {
+    // The first time, the circle appears where the emblem of the sidebar was. After that it stays where it was put.
+    const p = store.data.orb || { x: sidebarSide === 'right' ? a.x + a.width - off - 50 : a.x + off + 50, y: a.y + 60 }, d = screen.getDisplayNearestPoint({ x: Math.round(p.x), y: Math.round(p.y) }).workArea;
+    const fit = (v, from, len) => Math.round(Math.max(from + ORB.r, Math.min(from + len - ORB.r, v)) - ORB.size / 2);
+    barWin.setBounds({ x: fit(p.x, d.x, d.width), y: fit(p.y, d.y, d.height), width: ORB.size, height: ORB.size });
+  } else barWin.setBounds({ x: sidebarSide === 'right' ? a.x + a.width - BAR.win - off : a.x + off, y: a.y, width: BAR.win, height: a.height });
   raiseSidebar();
+}
+
+/** Switch between the sidebar and the small circle. */
+function setOrb(on) {
+  if (on === orbOn()) return;
+  dropBar(); barPinned = barHold = false; pollBar.applied = false; restAt = 0;
+  const patch = { sidebarOrb: on };
+  if (!on && store.data.orb) {
+    // The sidebar opens at the side of the screen where the circle is, unless it already lives there.
+    const { x, y } = store.data.orb, d = screen.getDisplayNearestPoint({ x: Math.round(x), y: Math.round(y) }), side = x > d.workArea.x + d.workArea.width / 2 ? 'right' : 'left', at = displayName(d), s = store.data.settings;
+    if (side !== s.sidebarSide || at !== s.sidebarDisplay) Object.assign(patch, { sidebarSide: side, sidebarDisplay: at, sidebarOffset: 0 });
+  }
+  store.update((d) => { Object.assign(d.settings, patch); });
+  placeSidebar();
+}
+const displayName = (d) => (d.id === screen.getPrimaryDisplay().id ? 'primary' : String(d.id));
+
+/** Let the sidebar or the circle follow the mouse until it is let go. dx, dy is the pressed spot inside its window, which stays under the mouse. */
+function dragBar(dx, dy) {
+  if (barDrag || freeze.on || !barWin.isVisible()) return;
+  barDrag = { dx, dy, wide: barPinned || (barHover && store.data.settings.sidebarHover) };
+  barDrag.follow = () => {
+    const p = screen.getCursorScreenPoint(), a = screen.getDisplayNearestPoint(p).workArea, x = Math.round(p.x - dx), y = Math.round(p.y - dy);
+    barWin.setBounds(orbOn() ? { x, y, width: ORB.size, height: ORB.size } : { x, y: a.y, width: BAR.win, height: a.height });
+  };
+  barDrag.timer = setInterval(barDrag.follow, 12);
+}
+function dropBar() {
+  if (!barDrag) return;
+  clearInterval(barDrag.timer); barDrag.follow();
+  const { wide } = barDrag, b = barWin.getBounds(); barDrag = null; pollBar.applied = false;
+  if (orbOn()) store.update((d) => { d.orb = { x: b.x + ORB.size / 2, y: b.y + ORB.size / 2 }; });
+  else {
+    const width = wide ? BAR.wide : BAR.slim, left = store.data.settings.sidebarSide === 'right' ? b.x + BAR.win - BAR.margin - width : b.x + BAR.margin;
+    const d = screen.getDisplayNearestPoint({ x: Math.round(left + width / 2), y: Math.round(b.y + b.height / 2) }), a = d.workArea, side = left + width / 2 > a.x + a.width / 2 ? 'right' : 'left';
+    const off = Math.round(side === 'left' ? left - BAR.margin - a.x : a.x + a.width - BAR.margin - width - left);
+    store.update((s) => { Object.assign(s.settings, { sidebarSide: side, sidebarDisplay: displayName(d), sidebarOffset: off < 40 ? 0 : off }); }); // near the edge it settles against it
+  }
+  placeSidebar();
 }
 
 /** Keep the bar above whatever else is open, including windows that are themselves always on top. */
@@ -266,10 +312,15 @@ function raiseSidebar() {
 function pollBar() {
   if (freeze.on) return;
   if (++pollBar.n % 16 === 0) raiseSidebar();
-  const c = screen.getCursorScreenPoint(), b = barWin.getBounds();
+  if (barDrag) return;
+  const c = screen.getCursorScreenPoint(), b = barWin.getBounds(), orb = orbOn();
   const w = ((barHover && store.data.settings.sidebarHover) || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
   const x = store.data.settings.sidebarSide === 'right' ? b.x + b.width - c.x : c.x - b.x;
-  const over = (x >= 0 && x <= w && c.y >= b.y && c.y <= b.y + b.height) || barHold;
+  const over = orb ? Math.hypot(c.x - b.x - ORB.size / 2, c.y - b.y - ORB.size / 2) <= ORB.r : (x >= 0 && x <= w && c.y >= b.y && c.y <= b.y + b.height) || barHold;
+  if (store.data.settings.sidebarAutoOrb && !orb) {
+    // Once the mouse has been and gone, or never came, it becomes the circle again.
+    if (over || barPinned) restAt = Date.now() + 1200; else if (!restAt) restAt = Date.now() + 5000; else if (Date.now() > restAt) return setOrb(true);
+  }
   if (over === barHover && pollBar.applied) return;
   pollBar.applied = true;
   barHover = over;
@@ -281,6 +332,7 @@ pollBar.n = 0;
 
 function showSidebar() {
   if (freeze.on) return;
+  restAt = 0;
   placeSidebar();
   pollBar.applied = false;
   barWin.showInactive();
@@ -300,6 +352,7 @@ function createTray() {
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open dashboard', click: unless(() => showMain()) },
     { label: 'Shrink to sidebar', click: unless(showSidebar) },
+    { label: 'Shrink to a circle', click: unless(() => { setOrb(true); showSidebar(); }) },
     { label: 'Freeze screen', click: unless(requestFreeze) },
     { type: 'separator' },
     { label: 'Quit Nexus', click: unless(quitNexus) },
@@ -713,6 +766,9 @@ const api = {
   quit: () => mainWin.close(),
   flushed: () => { onFlushed?.(); },
   pinBar: (v) => { barPinned = !!v; },
+  orb: (v) => setOrb(!!v),
+  dragBar: (v) => (v ? dragBar(+v.dx || 0, +v.dy || 0) : dropBar()),
+  orbMenu: () => Menu.buildFromTemplate([{ label: 'Open the sidebar', click: () => setOrb(false) }, { label: 'Open dashboard', click: () => showMain() }, { label: 'Freeze screen', click: () => requestFreeze() }, { type: 'separator' }, { label: 'Quit Nexus', click: quitNexus }]).popup({ window: barWin }),
   holdBar: (v) => { barHold = !!v; },
 
   // settings
@@ -728,7 +784,8 @@ const api = {
     if (has('launchAtLogin', 'bootAs')) loginItem();
     if (has('hideTaskbar')) taskbar();
     if (has('desktopMode')) { raised = true; if (full) setFull(true); }
-    if (has('sidebarSide', 'sidebarOnTop', 'sidebarDisplay')) placeSidebar();
+    if (has('sidebarSide', 'sidebarDisplay')) store.data.settings.sidebarOffset = 0; // chosen from a list, so back to the edge
+    if (has('sidebarSide', 'sidebarOnTop', 'sidebarDisplay', 'sidebarOffset', 'sidebarOrb')) { pollBar.applied = false; placeSidebar(); }
     if (has('textSize')) mainWin.webContents.setZoomFactor(now.textSize);
     if (has('searchContent')) reindex();
     if (has('keys')) {
@@ -750,7 +807,7 @@ const api = {
   },
   clearCache: async () => { shownIcons.clear(); for (const n of await fsp.readdir(dataDir('icons'))) if (n.startsWith('seen-')) await fsp.rm(dataDir('icons', n), { force: true }); for (const n of await fsp.readdir(dataDir('thumbs'))) await fsp.rm(dataDir('thumbs', n), { force: true }); },
   backup: async () => {
-    const { pin, recents, library, taskbarWas, ...rest } = store.data;
+    const { pin, recents, orb, library, taskbarWas, ...rest } = store.data;
     const icons = {};
     for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), rest.settings.wallpaper].filter(Boolean))) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => '');
     const file = TEST ? path.join(TEST, 'backup.json') : (await saveDialog( { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
@@ -915,9 +972,8 @@ const api = {
   installUpdate: async () => {
     const file = await updater.download();
     if (TEST) return file;
-    const err = await shell.openPath(file);
-    if (err) throw new Error(err);
-    setTimeout(quitNexus, 400); // the installer cannot replace Nexus while it is open
+    await openSetup(file);
+    setTimeout(quitNexus, 900);
   },
 
   // freeze

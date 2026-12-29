@@ -119,7 +119,7 @@ const win = (view) => until(() => app.windows().find((w) => w.url().includes('vi
     release = rel('v0.9.0', good); await btn.click(); await p.getByText('You have the newest version').waitFor();
     release = rel('v9.1.0', 'a'.repeat(64)); await btn.click(); await p.getByText('Version 9.1.0 is ready').waitFor(); await p.locator('.notes').scrollIntoViewIfNeeded(); await sleep(300); await shot('16-updates');
     await p.getByRole('button', { name: 'Download and install' }).click(); await p.getByText('did not match').waitFor(); assert.ok(!fs.existsSync(path.join(dir, 'data/update/Nexus-Setup-9.1.0.exe')));
-    release = rel('v9.1.0', good); await call('checkUpdates'); assert.ok(fs.readFileSync(await call('installUpdate')).equals(setup));
+    release = rel('v9.1.0', good); await call('checkUpdates'); assert.ok(fs.readFileSync(await call('installUpdate')).equals(setup)); const had = fs.statSync(path.join(dir, 'data/update/Nexus-Setup-9.1.0.exe')).mtimeMs; await call('checkUpdates'); await call('installUpdate'); assert.equal(fs.statSync(path.join(dir, 'data/update/Nexus-Setup-9.1.0.exe')).mtimeMs, had, 'a second try does not download again');
   });
   await step('smaller screens fit', async () => {
     for (let i = 0; i < 7; i++) await call('saveApp', { name: 'Extra ' + i, target: src('Writer.exe') });

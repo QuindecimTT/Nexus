@@ -1,6 +1,6 @@
 # Nexus
 
-A personal Windows dashboard: programs, files, photos, documents, search, a sidebar and a screen freeze.
+A personal Windows dashboard: programs, files, photos, documents, search, a sidebar (or a small circle) you can put anywhere, and a screen freeze.
 
 - `npm install`, then `npx install-electron` once, then `npm start` to run it.
 - `npm test` checks the file, zip, search and storage logic. `npm run test:app` and `node tests/features.e2e.js` drive the whole app (needs Python with Pillow; on Linux also Xvfb, openbox and xdotool).

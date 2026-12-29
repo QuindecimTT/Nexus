@@ -2,6 +2,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { spawn } = require('child_process');
 
 const REPO = 'QuindecimTT/Nexus';
 const PAGE = `https://github.com/${REPO}/releases`;
@@ -12,6 +13,8 @@ function isNewer(a, b) {
   for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
   return false;
 }
+
+const sum = (f) => new Promise((ok) => { const h = crypto.createHash('sha256'); fs.createReadStream(f).on('error', () => ok(null)).on('data', (d) => h.update(d)).on('end', () => ok(h.digest('hex'))); });
 
 class Updater {
   constructor({ version, dir, fetch, onChange = () => {}, api = 'https://api.github.com', downloads = `https://github.com/${REPO}/releases/download/` }) {
@@ -48,6 +51,8 @@ class Updater {
     if (state.status !== 'available' || !file) throw new Error('Search for updates first.');
     const out = path.join(this.dir, file.name), tmp = out + '.part';
     let h;
+    // Already here from an earlier try, and still exactly the published file: no need to download it again.
+    if (await sum(out) === file.sha) { this.set({ ...state, status: 'ready' }); return out; }
     try {
       this.set({ ...state, status: 'downloading', done: 0 });
       fs.rmSync(this.dir, { recursive: true, force: true });
@@ -78,4 +83,11 @@ class Updater {
   }
 }
 
-module.exports = { Updater, isNewer, PAGE };
+/** Windows may scan the setup for a while before it appears. Nexus does not wait for that: a small helper opens the setup, and the setup waits for Nexus to be gone. */
+async function openSetup(file, more = '') {
+  const helper = spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"start "" "${file}" /UPDATE ${more}"`], { detached: true, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true });
+  await new Promise((ok, no) => { helper.once('spawn', ok); helper.once('error', no); });
+  helper.unref();
+}
+
+module.exports = { Updater, openSetup, isNewer, PAGE };

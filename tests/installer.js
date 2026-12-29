@@ -20,7 +20,13 @@ async function open() {
   for (let i = 0; !(await call('info')).indexed; i++) { if (i > 100) throw new Error('Nothing indexed'); await sleep(200); }
   assert.ok((await call('programs')).length > 0); console.log('ok   opens, reads icons and installed programs');
   await sleep(800); await app.close();
-  execFileSync(setup, ['/S']); [app, p] = await open(); assert.equal((await call('state')).apps[0].name, 'Notepad'); await app.close(); console.log('ok   installing again keeps icons');
+  execFileSync(setup, ['/S']); [app, p] = await open(); assert.equal((await call('state')).apps[0].name, 'Notepad'); console.log('ok   installing again keeps icons');
+  // The way the app updates itself: the setup is opened first, and Nexus closes a few seconds later.
+  const old = path.join(dir, 'resources', 'old.txt'); fs.writeFileSync(old, 'x'); const t0 = Date.now(); await require('../electron/updates').openSetup(setup, '/S'); assert.ok(Date.now() - t0 < 3000, 'does not wait for the setup');
+  await sleep(4000); assert.ok(fs.existsSync(old), 'the setup waits while Nexus is open'); await app.close();
+  for (let i = 0; fs.existsSync(old); i++) { if (i > 200) throw new Error('The update never went in'); await sleep(200); }
+  for (let i = 0; ; i++) { try { if (!/Nexus-Setup/i.test(execFileSync('tasklist', ['/fo', 'csv']).toString())) break; } catch {} if (i > 200) throw new Error('The setup never finished'); await sleep(300); }
+  [app, p] = await open(); assert.equal((await call('state')).apps[0].name, 'Notepad'); await app.close(); console.log('ok   an update from inside Nexus waits for it to close, then goes in');
   await sleep(1500); execFileSync(path.join(dir, 'Uninstall Nexus.exe'), ['/S']);
   for (let i = 0; fs.existsSync(dir); i++) { if (i > 150) throw new Error('Still installed: ' + fs.readdirSync(dir)); await sleep(200); } // it works from a temporary copy of itself
   assert.ok(fs.existsSync(library)); for (const l of links) assert.ok(!fs.existsSync(l)); console.log('ok   uninstalls and leaves the library alone');
