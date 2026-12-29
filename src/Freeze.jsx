@@ -37,7 +37,7 @@ export default function Freeze({ primary }) {
     const key = async (e) => {
       e.preventDefault?.();
       if (mood === 'open' || Date.now() < until) return;
-      clearTimeout(idle); idle = setTimeout(() => show(''), 8000);
+      clearTimeout(idle); idle = setTimeout(() => show(''), 15000);
       if (/^\d$/.test(e.key) && typed.current.length < 12) { setMood(''); show(typed.current + e.key); if (state?.settings.freezeAuto && typed.current.length === info?.len) return enter(true); }
       if (e.key === 'Backspace') show(typed.current.slice(0, -1));
       if (e.key === 'Enter' && typed.current) return enter(false);

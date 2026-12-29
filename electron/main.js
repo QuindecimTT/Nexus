@@ -328,7 +328,7 @@ function requestFreeze() {
 async function startFreeze() {
   if (freeze.on) return;
   freeze.on = true;
-  freeze.fails = 0; freeze.until = 0; freeze.guesses = 0;
+  freeze.heard = []; freeze.fails = 0; freeze.until = 0; freeze.guesses = 0;
   freeze.back = barWin.isVisible() ? 'bar' : 'main';
   freeze.shots = {};
   if (store.data.settings.freezeStyle === 'desktop') {
@@ -346,8 +346,18 @@ async function startFreeze() {
   coverScreens();
   freeze.timer = setInterval(holdFreeze, 250);
   // Give the cover a moment to appear and hide the pointer, then stop all input reaching Windows.
-  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); win32.block((key) => { const w = freeze.wins.find((x) => x.__primary); if (freeze.on) send(w, 'key', key); }); }, 700);
+  setTimeout(() => { if (!freeze.on || !win32) return; if (freeze.cursor) win32.moveCursor(freeze.cursor); win32.block((key) => { freeze.heard.push({ key, at: Date.now() }); typeKey(key); }); }, 700);
   freeze.renew = setInterval(() => win32?.renew(), 5000);
+}
+
+const typeKey = (key) => { if (freeze.on) send(freeze.wins.find((x) => x.__primary), 'key', key); };
+/**
+ * On a very busy computer Windows can lose patience with the input block and hand a key to the page as well.
+ * It must count once: either the block heard it, a little earlier or later, or the page passes it on.
+ */
+function strayKey(key) {
+  const mine = () => { const i = freeze.heard.findIndex((h) => h.key === key && Date.now() - h.at < 1500); if (i >= 0) freeze.heard.splice(i, 1); return i >= 0; };
+  if (!mine()) setTimeout(() => { if (!mine()) typeKey(key); }, 400);
 }
 
 function coverScreens() {
@@ -368,7 +378,8 @@ function coverScreens() {
     w.on('query-session-end', () => { freeze.sessionEnding = true; });
     w.on('session-end', () => { freeze.sessionEnding = true; });
     // Only digits and corrections get through to the page.
-    w.webContents.on('before-input-event', (e, k) => { if (!/^([0-9]|Backspace|Enter)$/.test(k.key) || k.control || k.alt || k.meta) e.preventDefault(); });
+    w.webContents.on('before-input-event', (e, k) => { if (!/^([0-9]|Backspace|Enter)$/.test(k.key) || k.control || k.alt || k.meta) return e.preventDefault();
+      if (win32?.active) { e.preventDefault(); if (k.type === 'keyDown' && !k.isAutoRepeat) strayKey(k.key); } });
     w.webContents.on('render-process-gone', () => { if (freeze.on) setTimeout(coverScreens, 300); });
     w.loadURL(page('freeze') + (main ? '&primary=1' : ''));
     w.once('ready-to-show', () => { if (!freeze.on) return; w.setBounds(d.bounds); if (main) { w.show(); w.focus(); lockInput(w); barWin.hide(); } else w.showInactive(); w.setBounds(d.bounds); onTop(w); });
