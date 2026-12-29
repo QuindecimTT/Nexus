@@ -132,6 +132,38 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     if (!WIN) { const w = (await saved()).apps.find((x) => x.name === 'Writer').id; assert.equal(await call('launch', w), 'switched'); assert.equal((await t(() => global.nexusTest.did)).join(), '11,activate'); }
     await call('settings', { sidebarAutoOrb: true }); input.move(40, 500); await sleep(500); input.move(Math.round(W * .7), 500); await s.locator('.orb').waitFor(); await call('settings', { sidebarAutoOrb: false, sidebarOrb: false }); await s.locator('.dock').waitFor(); await call('dashboard'); await until(() => seen('main'));
   });
+  await step('hidden folders can be shown, long folders are whole, and a picture leads back to its folder', async () => {
+    const pc = at('plenty'); fs.mkdirSync(path.join(pc, '.kept out', 'in'), { recursive: true }); for (let i = 0; i < 640; i++) fs.mkdirSync(path.join(pc, 'f' + i)); for (const n of ['one', 'two']) fs.copyFileSync(at('src/Harbor.jpg'), path.join(pc, '.kept out', n + '.jpg'));
+    await call('syncFolders', [pc]); await nav('This PC'); await call('settings', { files: { view: 'medium', hidden: false } }); await p.getByRole('button', { name: /plenty/ }).first().click(); await entry('f12').first().waitFor();
+    // On a screen so large that nothing needs to scroll, the rest still has to come.
+    const css = await p.addStyleTag({ content: '.v-list .entry { height: 6px; min-height: 0; padding: 0 !important; overflow: hidden; }' }); await call('settings', { files: { view: 'list' } }); await until(async () => (await p.locator('.entry').count()) === 640); await css.evaluate((e) => e.remove());
+    assert.equal(await entry('kept out').count(), 0); await p.getByRole('button', { name: 'Show 1 hidden item' }).click(); await entry('kept out').waitFor(); await p.locator('.branch.faint', { hasText: 'kept out' }).waitFor(); await shot('52-hidden');
+    await entry('kept out').dblclick(); await entry('one').dblclick(); await p.locator('.viewer').waitFor(); await p.keyboard.press('ArrowRight'); await p.getByRole('dialog', { name: 'two.jpg' }).waitFor(); await p.keyboard.press('Escape'); await p.locator('.viewer').waitFor({ state: 'detached' }); await entry('one').waitFor(); await call('settings', { files: { hidden: false, view: 'medium' } });
+  });
+  await step('the buttons of the taskbar are on the home page', async () => {
+    await t(() => { Object.assign(global.nexusTest, { tray: { net: { on: true, wifi: true }, battery: { level: .64, plugged: false, minutes: 143 } }, network: { on: true, wifi: true, name: 'Home 5G', bars: 4, internet: true, radios: [{ kind: 'WiFi', on: true }, { kind: 'Bluetooth', on: false }] },
+      sound: { out: { id: 'a', name: 'Speakers', vol: .62, mute: false }, outs: [{ id: 'a', name: 'Speakers' }, { id: 'b', name: 'Headphones' }], mic: { id: 'm', name: 'USB microphone', vol: 1, mute: false }, apps: [{ key: 'system', exe: '', playing: false, vol: 1, mute: false }, { key: 'C:\\p\\chat.exe', exe: 'C:\\p\\chat.exe', playing: true, vol: .8, mute: false }] } }); });
+    const g = (k) => t((_, x) => global.nexusTest[x], k), b = (name) => p.getByRole('button', { name, exact: true }), is = (k, v) => until(async () => JSON.stringify(await g(k)) === JSON.stringify(v));
+    for (const layout of ['orbit', 'deck']) {
+      await call('settings', { home: { layout } }); await nav('Home'); await b('Sound').click(); const box = p.getByRole('dialog', { name: 'Sound' }); await box.getByText('Chat').waitFor(); await sleep(300); await shot('53-sound-' + layout);
+      const r = await box.boundingBox(), size = await p.evaluate(() => [innerWidth, innerHeight]); assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.width <= size[0] && r.y + r.height <= size[1], 'the panel is whole');
+      await box.getByLabel('Volume of Chat').fill('0.25'); await is('set', ['app', 'C:\\p\\chat.exe', .25]); await b('Mute Everything').click(); await is('set', ['out', '', true]); await box.getByLabel('Play sound on').selectOption('b'); await is('set', ['device', 'b', null]); await p.keyboard.press('Escape'); assert.equal(await box.count(), 0);
+    }
+    await b('Network and Bluetooth').click(); await p.getByText('Home 5G').waitFor(); await sleep(200); await shot('54-network'); await p.getByRole('switch', { name: 'Bluetooth' }).click(); await is('radio', ['Bluetooth', true]); await p.keyboard.press('Escape');
+    await b('Battery').click(); await p.getByText('About 2 h 23 min left').waitFor(); await p.keyboard.press('Escape');
+    // On Windows these open the real panels, which tests/taskbar.js looks at.
+    if (!WIN) {
+      await b('Battery').click(); await p.getByLabel('Screen brightness').fill('35'); await is('bright', 35); await b('Notifications').click(); await is('panel', 'notifications'); await b('Start').click(); await is('panel', 'start');
+      await b('More Windows buttons').click(); await p.getByRole('menuitem', { name: 'Clipboard history' }).click(); await is('panel', 'clipboard'); await b('Show desktop').click(); await is('cleared', ['11']);
+    }
+    await call('settings', { home: { tray: false } }); await until(async () => !(await p.locator('.tray').count())); await call('settings', { home: { tray: true, openBar: false } }); await b('Show desktop').waitFor(); await call('settings', { home: { openBar: true } }); await assert.rejects(call('panel', 'constructor'), /Not allowed/);
+  });
+  await step('things can be taken off Pick up again, and the guide is there', async () => {
+    await call('forget'); for (const n of ['a.jpg', 'b.jpg', 'c.jpg']) await call('remember', 'Files/' + n, 'image'); await nav('Home'); const li = p.locator('.recent li'); await until(async () => (await li.count()) === 3);
+    await li.filter({ hasText: 'b.jpg' }).hover(); await p.getByRole('button', { name: 'Remove b.jpg' }).click(); await until(async () => (await li.count()) === 2); assert.deepEqual((await saved()).recents.map((r) => r.name), ['c.jpg', 'a.jpg']); await li.first().hover(); await sleep(300); await shot('55-pick-up');
+    await li.first().click({ button: 'right' }); await p.getByRole('menuitem', { name: 'Clear the list' }).click(); await until(async () => !(await li.count()));
+    await nav('Settings'); await section('Guide'); await p.getByText('What still belongs to Windows').waitFor(); await sleep(300); await shot('56-guide');
+  });
   await step('with two screens, the circle appears on the one in use', async () => {
     // One real screen, told apart as two halves.
     await t(({ screen }) => {

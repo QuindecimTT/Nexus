@@ -13,6 +13,7 @@ const { SearchIndex } = require('./search');
 const { windowOf } = require('./match');
 const { Updater, openSetup, PAGE } = require('./updates');
 const win32 = require('./win32');
+const bar = require('./taskbar');
 const icons = require('./icons');
 
 const TEST = !app.isPackaged && process.env.NEXUS_TEST_DIR;
@@ -151,7 +152,7 @@ function freezeWhenIdle() {
 
 app.on('second-instance', () => { if (!freeze.on && mainWin && !mainWin.isDestroyed()) showMain(); });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
+app.on('will-quit', () => { bar.stop(); globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
 app.on('before-quit', (e) => { if (freeze.on && !freeze.sessionEnding) e.preventDefault(); else quitting = true; });
 
 const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false };
@@ -188,7 +189,12 @@ function createMain(show) {
     send(mainWin, 'flush');
     setTimeout(done, 2500);
   });
-  mainWin.on('focus', () => { if (desktop() && !raised) win32?.bottom(mainWin); if (desktop() && barWin?.isVisible()) barWin.hide(); });
+  mainWin.on('focus', () => {
+    // A click on the part that shows between other windows leaves them where they are, like the Windows desktop does.
+    // Switching to Nexus, with Alt+Tab or its taskbar button, brings it in front.
+    if (desktop() && !raised) { if (win32?.pressedOn(mainWin) && !store.data.settings.clickRaises) win32.bottom(mainWin); else raised = true; }
+    if (desktop() && barWin?.isVisible()) barWin.hide();
+  });
   mainWin.on('blur', () => setTimeout(behind, 120));
   mainWin.on('closed', () => { quitting = true; app.quit(); });
 }
@@ -200,7 +206,11 @@ const inUse = (w) => (win32 ? win32.inFront(w) : BrowserWindow.getFocusedWindow(
 function behind() {
   if (!desktop() || freeze.on || dialogs || quitting || mainWin.isDestroyed() || barGone() || !mainWin.isVisible() || mainWin.isMinimized()) return;
   if (inUse(mainWin)) { if (barWin.isVisible()) barWin.hide(); return; }
-  if (barWin.isVisible()) return;
+  // Nexus in front stays there while something on another screen, or a panel such as Start, is in use.
+  const beside = win32 ? win32.inUseBeside(mainWin) : 'here';
+  if (raised && beside === 'ours') return;
+  if (raised && beside !== 'here') { if (beside === 'elsewhere' && !barWin.isVisible() && barDisplay().id !== screen.getDisplayMatching(mainWin.getBounds()).id) showSidebar(true); return; }
+  if (barWin.isVisible() && !raised) return;
   raised = false;
   win32?.bottom(mainWin);
   showSidebar();
@@ -243,12 +253,12 @@ function hideMain() {
 
 function showMain(route) {
   hiding = null; tidy = false;
-  barWin?.hide();
   if (full) setFull(true); // the screen may have changed size since
   raised = true;
   mainWin.show();
-  if (win32) mainWin.moveTop();
   mainWin.focus();
+  win32?.raise(mainWin);
+  barWin?.hide(); // only now: hiding the window in use first would hand the keyboard to some other program
   if (route) send(mainWin, 'route', route);
   send(mainWin, 'shown');
 }
@@ -364,7 +374,7 @@ function pollBar() {
 
 pollBar.n = 0;
 
-function showSidebar() {
+function showSidebar(only) {
   if (freeze.on) return;
   restAt = 0;
   placeSidebar();
@@ -372,6 +382,7 @@ function showSidebar() {
   barWin.showInactive();
   placeSidebar();
   send(barWin, 'shown');
+  if (only === true) return; // beside a dashboard that stays in front, on another screen
   if (!desktop()) hideMain(); else { raised = false; win32?.bottom(mainWin); }
 }
 
@@ -705,6 +716,7 @@ async function takeIcon(src) {
   return name;
 }
 
+let putAway = []; // windows minimized by Show desktop
 const openWindows = () => (win32 ? win32.windows() : TEST ? global.nexusTest.windows || [] : []);
 /** What an icon really starts. Shortcuts are read once and then remembered. */
 const shortcuts = new Map();
@@ -956,6 +968,27 @@ const api = {
     return Promise.all(list.map(async (w) => { const mine = owner.get(w.id); return { ...w, icon: mine?.icon || mine?.auto || (w.exe ? await shownIcon(w.exe).catch(() => null) : null), color: mine?.color || null, app: mine?.id || null, name: w.exe ? path.win32.parse(w.exe).name : '' }; }));
   },
   windowDo: (wid, what) => { if (!['activate', 'minimize', 'close'].includes(what)) throw new Error('Not allowed.'); if (TEST) global.nexusTest.did = [wid, what]; if (!win32) return; if (what === 'activate' && !desktop() && mainWin.isVisible()) showSidebar(); win32[what](wid); },
+  /** Put every window away, or bring back the ones that were put away. */
+  showDesktop: () => {
+    const open = openWindows().filter((w) => !w.min).map((w) => w.id);
+    if (TEST) global.nexusTest.cleared = open;
+    if (open.length) { putAway = open; win32?.hideAll(open); return 'cleared'; }
+    const back = putAway; putAway = []; win32?.bringBack(back); return back.length ? 'back' : 'none';
+  },
+  // the right end of the taskbar
+  tray: () => (TEST && global.nexusTest.tray) || { net: bar.online(), battery: win32?.battery() || null },
+  sound: async () => {
+    const s = TEST && global.nexusTest.sound ? structuredClone(global.nexusTest.sound) : await bar.sound('state'), own = process.execPath.toLowerCase();
+    s.apps = await Promise.all(s.apps.map(async (a) => ({ ...a, name: a.key === 'system' ? 'System sounds' : a.exe.toLowerCase() === own ? 'Nexus' : path.win32.parse(a.exe).name.replace(/^./, (c) => c.toUpperCase()), icon: a.exe ? await shownIcon(a.exe).catch(() => null) : null })));
+    s.apps.sort((a, b) => (a.key === 'system') - (b.key === 'system') || b.playing - a.playing || a.name.localeCompare(b.name));
+    return s;
+  },
+  setSound: (what, key, value) => { if (!['out', 'mic', 'app', 'device'].includes(what)) throw new Error('Not allowed.'); if (TEST && global.nexusTest.sound) { global.nexusTest.set = [what, key, value]; return; } return bar.sound('set', what, String(key || ''), value); },
+  network: () => (TEST && global.nexusTest.network) || bar.network(),
+  radio: (kind, on) => { if (TEST && global.nexusTest.network) { global.nexusTest.radio = [kind, on]; return; } return bar.radio(kind, !!on); },
+  brightness: () => (TEST && !win32 ? 60 : bar.brightness()),
+  setBrightness: (v) => (TEST && !win32 ? void (global.nexusTest.bright = v) : bar.setBrightness(v)),
+  panel: (what) => { if (!Object.hasOwn(bar.PANELS, what)) throw new Error('Not allowed.'); if (TEST) global.nexusTest.panel = what; if (win32) return bar.panel(what); },
   media: (what) => { const vk = { play: 0xb3, next: 0xb0, prev: 0xb1, mute: 0xad, down: 0xae, up: 0xaf }[what]; if (!vk) throw new Error('Not allowed.'); if (TEST) global.nexusTest.media = what; win32?.tap(vk); },
   desktop: async () => {
     const all = await Promise.all(desktopDirs().map(async (dir) => Promise.all((await fsp.readdir(dir, { withFileTypes: true }).catch(() => [])).filter((d) => !/^(desktop\.ini|thumbs\.db|\..*|~\$.*)$/i.test(d.name)).slice(0, 200).map(async (d) => {
@@ -1111,6 +1144,8 @@ const api = {
   openLibrary: (rel) => shell.openPath(lib.abs(rel || '')).then(() => {}),
   openFile: async (rel) => { await open(lib.abs(rel)); remember({ rel, name: path.posix.basename(rel), kind: kindOf(rel) }); },
   openExternalPath: async (p) => { await open(p); remember({ path: p, name: path.basename(p), kind: fs.statSync(p).isDirectory() ? 'folder' : kindOf(p) }); },
+  /** Take one thing off the list of recent things, or everything. The file itself stays. */
+  forget: (key) => store.update((d) => { d.recents = key ? d.recents.filter((r) => (r.rel ?? r.path) !== key) : []; }),
   remember: (rel, kind) => remember({ rel, name: path.posix.basename(rel), kind }),
   relOf: (abs) => lib.rel(abs),
   togglePin: (rel) => store.update((d) => { d.pins = d.pins.includes(rel) ? d.pins.filter((x) => x !== rel) : [rel, ...d.pins]; }),

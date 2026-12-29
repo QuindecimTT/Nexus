@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Shuffle, Snowflake, Upload, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Shuffle, Snowflake, Trash2, Upload, X } from 'lucide-react';
 import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus, isVeiled } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
 import { Art, Still } from './Moving.jsx';
-import { Pick } from './ui.jsx';
+import { MenuAt, Pick } from './ui.jsx';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
 import Deck, { OpenBar, useOpen } from './Deck.jsx';
@@ -164,16 +164,18 @@ export function Spotlight() {
 
 export function Recent({ card }) {
   const { state, openEntry, newDoc, run, toast, go } = useNexus();
-  const [tab, setTab] = useState('recent');
+  const [tab, setTab] = useState('recent'), [menu, setMenu] = useState(null);
   const [pins] = useLoad(() => call('pinned'), [state.pins]);
   const list = (tab === 'recent' ? state.recents : pins || []).slice(0, 6);
+  const drop = (r) => run(() => (tab === 'recent' ? call('forget', r.rel ?? r.path) : call('togglePin', r.rel))), words = tab === 'recent' ? 'Remove from this list' : 'Unpin';
+  const ctx = (e, r) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', ArrowUpRight, () => openEntry(r)], [words, X, () => drop(r)], ...(tab === 'recent' ? [null, ['Clear the list', Trash2, () => run(() => call('forget'))]] : [])] }); };
   const add = () => run(async () => { const p = await call('pickFiles'); if (p.length) { await call('import', p, 'Files'); toast(`${p.length} ${p.length === 1 ? 'file' : 'files'} added.`); go({ page: 'files', rel: 'Files' }); } });
   return (
     <section className={'recent' + (card ? ' card' : '')}>
       <header><h2>Pick up again</h2><div className="tabs">{[['recent', 'Recent'], ['pinned', 'Pinned']].map(([k, t]) => <button key={k} aria-pressed={tab === k} onClick={() => setTab(k)}>{t}</button>)}</div><span className="grow" />
         <button className="white" onClick={newDoc}><FilePlus2 size={15} />New document</button><button className="pillb" onClick={add}><Upload size={15} />Add files</button><button className="pillb" onClick={() => run(() => call('sidebar'))}><PanelLeftClose size={15} />Shrink</button><button className="pillb ice" onClick={() => run(() => call('freeze'))}><Snowflake size={15} />Freeze</button></header>
-      {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path} style={{ '--c': (KIND[r.kind] || KIND.file)[2] }}><button onClick={() => openEntry(r)}>{r.kind === 'image' && r.rel ? <Art e={{ ...r, mtime: r.mtime || r.at }} /> : <span className="big-kind"><KindIcon kind={r.kind} size={92} /></span>}<span className="tag">{(KIND[r.kind] || KIND.file)[1]}</span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button></li>)}</ul>
-        : <p className="none">{tab === 'recent' ? 'Files and documents you open will wait for you here.' : 'Pin a file or folder from its right-click menu to keep it here.'}</p>}
+      {list.length ? <ul>{list.map((r) => <li key={r.rel || r.path} style={{ '--c': (KIND[r.kind] || KIND.file)[2] }} onContextMenu={(e) => ctx(e, r)}><button onClick={() => openEntry(r)}>{r.kind === 'image' && r.rel ? <Art e={{ ...r, mtime: r.mtime || r.at }} /> : <span className="big-kind"><KindIcon kind={r.kind} size={92} /></span>}<span className="tag">{(KIND[r.kind] || KIND.file)[1]}</span><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{r.at ? ago(r.at) : r.dir ? 'Folder' : bytes(r.size)}</small></button><button className="gone" aria-label={`${tab === 'recent' ? 'Remove' : 'Unpin'} ${r.name}`} title={words} onClick={() => drop(r)}><X size={14} /></button></li>)}</ul>
+        : <p className="none">{tab === 'recent' ? 'Files and documents you open will wait for you here.' : 'Pin a file or folder from its right-click menu to keep it here.'}</p>}{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}
     </section>
   );
 }
@@ -191,7 +193,7 @@ function OrbitHome({ h }) {
       <Orbit />
       {left && <div className="side l">{h.system && <System />}{h.week && <Week />}{h.tasks && <Tasks />}</div>}
       {right && <div className="side r">{h.calendar && <Calendar />}{h.spotlight && <Spotlight />}</div>}
-      {(h.openBar || h.recent) && <div className="home-low">{h.openBar && <OpenBar open={open} act={act} />}{h.recent && <Recent />}</div>}
+      {(h.openBar || h.tray || h.recent) && <div className="home-low">{(h.openBar || h.tray) && <OpenBar open={open} act={act} />}{h.recent && <Recent />}</div>}
     </div>
   );
 }

@@ -16,6 +16,9 @@ if (process.platform === 'win32') {
     const GetCursor = user32.func('bool __stdcall GetCursorPos(_Out_ NX_POINT *p)');
     const SetCursor = user32.func('bool __stdcall SetCursorPos(int x, int y)');
     const Press = user32.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr extra)');
+    const At = user32.func('intptr __stdcall WindowFromPoint(NX_POINT p)'), Whole = user32.func('intptr __stdcall GetAncestor(intptr h, uint32 how)');
+    const ScreenOf = user32.func('intptr __stdcall MonitorFromWindow(intptr h, uint32 how)'), Key = user32.func('int16 __stdcall GetAsyncKeyState(int vk)'), ShowLater = user32.func('bool __stdcall ShowWindowAsync(intptr h, int cmd)');
+    const PowerNow = kernel32.func('bool __stdcall GetSystemPowerStatus(void *s)');
     const hwnd = (win) => { const b = win.getNativeWindowHandle(); return b.length === 8 ? b.readBigInt64LE() : BigInt(b.readInt32LE()); };
 
     // While frozen only digits, Enter and Backspace do anything, and the mouse does nothing at all.
@@ -50,6 +53,10 @@ if (process.platform === 'win32') {
       if (exes.size > 400) exes.clear(); exes.set(pid, path);
       return path;
     };
+    /** Windows only lets a program come to the front right after it was used, so press a key that no keyboard has first. */
+    const front = (h) => { if (ToFront(h) && BigInt(Front()) === BigInt(h)) return; Press(0xe8, 0, 0, 0n); Press(0xe8, 0, 2, 0n); ToFront(h); };
+    // Windows's own panels, such as Start, the taskbar and the notifications. They are not programs that were switched to.
+    const PANEL = /\\(ShellExperienceHost|StartMenuExperienceHost|SearchHost|SearchApp|ShellHost|TextInputHost|LockApp|SnippingTool|ScreenClippingHost)\.exe$/i;
     const SHELL = new Set(['Progman', 'WorkerW', 'Shell_TrayWnd', 'Shell_SecondaryTrayWnd', 'Windows.UI.Core.CoreWindow']);
 
     api = {
@@ -72,7 +79,26 @@ if (process.platform === 'win32') {
       },
       /** Whether this window is the one in use, asked of Windows because the browser engine can be behind on it. */
       inFront(win) { return !win.isDestroyed() && BigInt(Front()) === BigInt(hwnd(win)); },
-      activate(id) { const h = BigInt(id); if (Iconic(h)) Show(h, 9); ToFront(h); },
+      /** What is in use now, next to a window of Nexus: ours, a panel of Windows, or a program on the same screen or another one. */
+      inUseBeside(win) {
+        const h = BigInt(Front()); if (!h) return 'panel';
+        const four = Buffer.alloc(4); Pid(h, four); const pid = four.readUInt32LE(); if (pid === process.pid) return 'ours';
+        const exe = exeOf(pid); if (PANEL.test(exe) || (/\\explorer\.exe$/i.test(exe) && wide((b, n) => Class(h, b, n)) !== 'CabinetWClass')) return 'panel';
+        return BigInt(ScreenOf(h, 2)) === BigInt(ScreenOf(hwnd(win), 2)) ? 'here' : 'elsewhere';
+      },
+      /** Put a window of Nexus in front of everything and give it the keyboard. */
+      raise(win) { if (win.isDestroyed()) return; const h = hwnd(win); SetPos(h, 0n, 0, 0, 0, 0, 0x0001 | 0x0002); front(h); },
+      /** Whether a mouse button is down on this window right now, so it was clicked and not switched to. */
+      pressedOn(win) { if (win.isDestroyed() || !(Key(1) < 0 || Key(2) < 0)) return false; const p = {}; return GetCursor(p) && api.showsAt(win, p); },
+      /** Whether this window is the one that can be seen at a place on the screen. */
+      showsAt(win, p) { return BigInt(Whole(At(p), 2)) === BigInt(hwnd(win)); },
+      activate(id) { const h = BigInt(id); if (Iconic(h)) Show(h, 9); front(h); },
+      hideAll(ids) { for (const id of ids) ShowLater(BigInt(id), 7); },
+      bringBack(ids) { for (const id of [...ids].reverse()) if (Iconic(BigInt(id))) ShowLater(BigInt(id), 9); },
+      /** Press keys together, such as the Windows key and A. */
+      chord(keys) { const ext = (k) => (k === 0x5b ? 1 : 0); for (const k of keys) Press(k, 0, ext(k), 0n); for (const k of [...keys].reverse()) Press(k, 0, ext(k) | 2, 0n); },
+      /** null without a battery. */
+      battery() { const b = Buffer.alloc(12); if (!PowerNow(b) || b[1] & 128 || b[2] > 100) return null; const left = b.readUInt32LE(4); return { level: b[2] / 100, plugged: b[0] === 1, minutes: left < 0xffffffff ? Math.round(left / 60) : null }; },
       minimize(id) { Show(BigInt(id), 6); },
       close(id) { Post(BigInt(id), 0x10, 0, 0); },
       sleep() { koffi.load('powrprof.dll').func('uint8 __stdcall SetSuspendState(uint8 hibernate, uint8 force, uint8 noWake)')(0, 0, 0); },

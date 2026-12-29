@@ -6,12 +6,12 @@ const DEFAULTS = {
   version: 3,
   settings: {
     // general
-    name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false, bootAs: 'sidebar', desktopMode: false, hideTaskbar: false,
+    name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false, bootAs: 'sidebar', desktopMode: false, clickRaises: false, hideTaskbar: false,
     onClose: 'quit', afterLaunch: 'stay', confirmDelete: true,
     // look
     scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45,
     // home page
-    home: { layout: 'deck', launch: true, openBar: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', photosCount: 20, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
+    home: { layout: 'deck', launch: true, openBar: true, tray: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', photosCount: 20, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
     // sidebar
     sidebarSide: 'left', sidebarOffset: 0, sidebarOrb: false, sidebarAutoOrb: false, sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
     // search and web

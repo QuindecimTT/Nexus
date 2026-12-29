@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
-  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
+  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, Eye, EyeOff, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
 } from 'lucide-react';
 import { isVeiled, KIND, KindIcon, ago, bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
 import { Art, Still } from './Moving.jsx';
@@ -40,17 +40,18 @@ export function FileOptions() {
   </>;
 }
 
-function Branch({ rel, name, icon: I = Folder, depth, at, go, drop, start, aim, sync }) {
+function Branch({ rel, name, faint, icon: I = Folder, depth, at, go, drop, start, aim, sync }) {
   const [open, setOpen] = useState(!!start);
-  const [kids, setKids] = useState(null);
+  const [all, setKids] = useState(null), [{ hidden: shown }] = useOptions();
+  const kids = all && all.filter((e) => shown || !e.hidden || at === e.rel || at.startsWith(e.rel + '/'));
   // Holding files over a closed folder opens it, the way Explorer does.
   useEffect(() => { if (aim !== rel || open) return; const t = setTimeout(() => setOpen(true), 650); return () => clearTimeout(t); }, [aim, open]);
   const inside = at === rel || at.startsWith(rel + '/') || (rel === '' && !at.startsWith('@'));
   useEffect(() => { if (inside && at !== rel) setOpen(true); }, [at]);
-  useEffect(() => { if (!open) return; let live = true; const load = () => call('list', rel).then((l) => live && setKids(l.filter((e) => e.dir && !e.hidden).sort((a, b) => byName(a.name, b.name))), () => live && setKids([])); load(); const off = nx.on('library', load); return () => { live = false; off(); }; }, [open, at]);
+  useEffect(() => { if (!open) return; let live = true; const load = () => call('list', rel).then((l) => live && setKids(l.filter((e) => e.dir).sort((a, b) => byName(a.name, b.name))), () => live && setKids([])); load(); const off = nx.on('library', load); return () => { live = false; off(); }; }, [open, at]);
   return (
-    <li><div className={'branch' + (aim === rel ? ' target' : '') + (sync === 'on' ? ' synced' : '')} aria-current={at === rel} style={{ paddingLeft: 6 + depth * 14 }} {...drop(rel)}><button className="twist" aria-label={(open ? 'Close ' : 'Open ') + name} aria-expanded={open} onClick={() => setOpen(!open)}>{(!kids || kids.length > 0) && <ChevronRight size={13} />}</button><button className="leaf" onClick={() => go(rel)}><I size={16} strokeWidth={1.7} /><span>{name}</span></button>{(sync === 'on' || sync === 'lost') && <SyncMark size={11} lost={sync === 'lost'} />}</div>
-      {open && kids?.length > 0 && <ul>{kids.map((k) => <Branch key={k.rel} rel={k.rel} name={k.name} icon={k.sync === 'on' ? FolderSync : Folder} sync={k.sync} depth={depth + 1} at={at} go={go} drop={drop} aim={aim} />)}</ul>}</li>
+    <li><div className={'branch' + (aim === rel ? ' target' : '') + (sync === 'on' ? ' synced' : '') + (faint ? ' faint' : '')} aria-current={at === rel} style={{ paddingLeft: 6 + depth * 14 }} {...drop(rel)}><button className="twist" aria-label={(open ? 'Close ' : 'Open ') + name} aria-expanded={open} onClick={() => setOpen(!open)}>{(!kids || kids.length > 0) && <ChevronRight size={13} />}</button><button className="leaf" onClick={() => go(rel)}><I size={16} strokeWidth={1.7} /><span>{name}</span></button>{(sync === 'on' || sync === 'lost') && <SyncMark size={11} lost={sync === 'lost'} />}</div>
+      {open && kids?.length > 0 && <ul>{kids.map((k) => <Branch key={k.rel} rel={k.rel} name={k.name} faint={k.hidden} icon={k.sync === 'on' ? FolderSync : Folder} sync={k.sync} depth={depth + 1} at={at} go={go} drop={drop} aim={aim} />)}</ul>}</li>
   );
 }
 
@@ -118,6 +119,8 @@ function Explorer({ route, home }) {
     return opt.group === 'letter' || opt.group === 'type' ? [...m].sort((a, b) => byName(a[0], b[0])) : [...m];
   }, [items, opt, find]);
   const list = useMemo(() => groups.flatMap((g) => g[1]), [groups]);
+  // More is added while scrolling. When everything so far fits on a large screen there is nothing to scroll, so it is added here.
+  useEffect(() => { const b = body.current; if (b && limit < list.length && b.scrollHeight <= b.clientHeight + 700) setLimit((l) => l + 300); }, [list, limit, opt.view]);
   if (items?.error) return <div className="page"><Empty icon={Folder} title="This folder cannot be opened" actions={<><Btn onClick={() => step(-1)}>Go back</Btn><Btn onClick={() => go('')}>{pc ? 'This PC' : 'Back to the library'}</Btn></>}>{items.error}</Empty></div>;
 
   const known = Array.isArray(items) ? items : [];
@@ -230,7 +233,7 @@ function Explorer({ route, home }) {
         </Pane>
         {opt.preview && <Preview item={one} count={sel.size} />}
       </div>
-      <footer className="ex-foot"><span>{list.length} {list.length === 1 ? 'item' : 'items'}</span>{sel.size > 0 && <span>{sel.size} selected{picked.length ? `, ${bytes(known.filter((x) => sel.has(x.rel)).reduce((a, x) => a + x.size, 0))}` : ''}</span>}{!opt.hidden && known.some((x) => x.hidden) && <span>{known.filter((x) => x.hidden).length} hidden</span>}</footer>
+      <footer className="ex-foot"><span>{list.length} {list.length === 1 ? 'item' : 'items'}</span>{sel.size > 0 && <span>{sel.size} selected{picked.length ? `, ${bytes(known.filter((x) => sel.has(x.rel)).reduce((a, x) => a + x.size, 0))}` : ''}</span>}{known.some((x) => x.hidden) && <button className="hid" title="Files and folders that Windows marks as hidden" onClick={() => save({ hidden: !opt.hidden })}>{opt.hidden ? <EyeOff size={14} /> : <Eye size={14} />}{opt.hidden ? 'Leave out' : 'Show'} {known.filter((x) => x.hidden).length} hidden {known.filter((x) => x.hidden).length === 1 ? 'item' : 'items'}</button>}</footer>
       {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}{props !== null && <Properties rel={props} onClose={() => setProps(null)} />}
     </div>
   );

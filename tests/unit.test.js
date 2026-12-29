@@ -117,6 +117,7 @@ test('synced folders have their own addresses and important folders are protecte
   lib.synced = [{ id: 'k1', name: 'pc', path: pc }];
   const list = await lib.list('@k1');
   assert.deepEqual(list.map((e) => [e.rel, !!e.hidden]), [['@k1/sub', false], ['@k1/.secret', true], ['@k1/a.txt', false]]);
+  if (process.platform !== 'win32') { fs.symlinkSync('/nowhere/at/all', path.join(pc, 'gone')); const gone = (await lib.list('@k1')).find((e) => e.name === 'gone'); assert.ok(gone?.locked, 'what cannot be read is still listed'); fs.rmSync(path.join(pc, 'gone')); }
   assert.throws(() => lib.abs('@k1/../lib')); assert.throws(() => lib.abs('@nope/a'), /no longer connected/);
   assert.equal(lib.rel(path.join(pc, 'sub')), '@k1/sub'); assert.equal(lib.rel('/elsewhere'), null);
   await assert.rejects(lib.rename('@k1', 'x'), /will not change/); await assert.rejects(lib.move('@k1', 'Files'), /will not change/);

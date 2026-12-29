@@ -9,9 +9,11 @@ A personal Windows dashboard: programs, files, photos, documents, search, a side
 Your files live in `Nexus Library` in your user folder. Icons and settings live in `%APPDATA%\Nexus Dashboard`.
 The frozen state only exists in memory (`freeze` in `electron/main.js`), so a restart is always unfrozen.
 
+Using it instead of the Windows desktop and taskbar is explained in the [guide](docs/GUIDE.md), which is also in Settings.
+
 ## Where things are
 
-- `electron/`: `main.js` (windows, sidebar, freeze, everything the pages can ask for), `library.js` (files; an address like `@id/sub` is a real folder shown under This PC, and a library folder on live sync is the Windows folder itself, not a copy), `icons.js` (icons out of `.exe` and `.ico` files), `win32.js` (staying on top and blocking input, open windows on Windows), `web.js` (search engines and browsers), `store.js` (all settings and their defaults).
+- `electron/`: `main.js` (windows, sidebar, freeze, everything the pages can ask for), `library.js` (files; an address like `@id/sub` is a real folder shown under This PC, and a library folder on live sync is the Windows folder itself, not a copy), `icons.js` (icons out of `.exe` and `.ico` files), `win32.js` (staying on top and blocking input, open windows on Windows), `web.js` (search engines and browsers), `store.js` (all settings and their defaults), `taskbar.js` (network, brightness and Windows's own panels) and `sound.js` (the volume mixer, in a process of its own).
 - `src/`: one file per page, `Tabs.jsx` (tabs and the sliding light), `Backdrop.jsx` (the moving background), `theme.js` (scenes and colors).
 
 A new setting needs a default in `store.js` and a row in `Settings.jsx`.

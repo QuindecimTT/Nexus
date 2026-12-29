@@ -7,6 +7,7 @@ import { stage } from './Backdrop.jsx';
 import { Media, PowerRow, Spark, WindowActs, WindowArt, pct, useSystem, useWindows } from './Live.jsx';
 import { Search } from './Search.jsx';
 import { MenuAt, useDrop } from './ui.jsx';
+import { Tray, TrayStart } from './Tray.jsx';
 import { Calendar, Recent, Spotlight, Tasks, Week, greeting } from './Home.jsx';
 
 /** Rings of light around the atom. Each one fills with something about the computer. */
@@ -63,18 +64,20 @@ function Launch({ open }) {
 
 /** Every open window, across the home page, the way the taskbar has them. */
 export function OpenBar({ open, act }) {
+  const { openBar, tray } = useNexus().state.settings.home;
   const roll = (e) => { if (e.deltaY) e.currentTarget.scrollLeft += e.deltaY; };
   return (
-    <section className="running open-bar" aria-label="Open programs"><h2>Open programs{open?.length > 0 && <span className="count">{open.length}</span>}</h2>
+    <section className="running open-bar" aria-label={openBar ? 'Open programs' : 'Taskbar'}>{tray && <TrayStart />}{openBar ? <><h2>Open programs{open?.length > 0 && <span className="count">{open.length}</span>}</h2>
       {open?.length ? <ul onWheel={roll}>{open.map((w) => <li key={w.id} className={w.min ? 'min' : ''} style={{ '--c': w.color || 'var(--accent)' }}><button className="go" title={w.title} onClick={() => act(w, 'activate')}><WindowArt win={w} /><span><b>{w.title}</b><small>{w.min ? 'Minimized' : w.name || 'Program'}</small></span></button><WindowActs win={w} act={act} /></li>)}</ul>
-        : <p className="none">{open ? 'Nothing else is open right now.' : 'Looking for open programs…'}</p>}
+        : <p className="none">{open ? 'Nothing else is open right now.' : 'Looking for open programs…'}</p>}</> : <span className="grow" />}{tray && <Tray again={() => setTimeout(act.again, 500)} />}
     </section>
   );
 }
 /** The open windows, and what can be done with them. */
 export function useOpen(on) {
   const { run } = useNexus(), [open, again] = useWindows(on);
-  return [open, (w, what) => run(async () => { await call('windowDo', w.id, what); setTimeout(again, 350); })];
+  const act = (w, what) => run(async () => { await call('windowDo', w.id, what); setTimeout(again, 350); }); act.again = again;
+  return [open, act];
 }
 
 function Desk() {
@@ -119,5 +122,5 @@ export default function Deck() {
     ['mid', [['launch', h.launch, <Launch open={open} />], ['ctl', h.controls, <Controls />], ['tasks', h.tasks, <Tasks />]]],
     ['low', [['desk', h.desk, <Desk />], ['recent', h.recent, <Recent card />], ['note', h.note, <Note />], ['week', h.week, <Week />]]],
   ];
-  return <div className="deck">{rows.map(([name, cards]) => { const on = cards.filter((c) => c[1]); return <Fragment key={name}>{on.length > 0 && <div className={'deck-row ' + name}>{on.map(([k, , el]) => <div key={k} className={'slot s-' + k}>{el}</div>)}</div>}{name === 'top' && h.openBar && <OpenBar open={open} act={act} />}</Fragment>; })}</div>;
+  return <div className="deck">{rows.map(([name, cards]) => { const on = cards.filter((c) => c[1]); return <Fragment key={name}>{on.length > 0 && <div className={'deck-row ' + name}>{on.map(([k, , el]) => <div key={k} className={'slot s-' + k}>{el}</div>)}</div>}{name === 'top' && (h.openBar || h.tray) && <OpenBar open={open} act={act} />}</Fragment>; })}</div>;
 }

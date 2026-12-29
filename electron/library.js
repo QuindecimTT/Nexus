@@ -142,8 +142,10 @@ class Library {
   async list(rel = '') {
     const dir = this.abs(rel);
     const synced = String(rel).startsWith('@') || !!this.link(rel), at = (n) => (rel ? rel + '/' + n : n);
-    const [names, hidden] = await Promise.all([fsp.readdir(dir), synced ? hiddenIn(dir) : new Set()]);
-    const out = (await Promise.all(names.filter((n) => !JUNK.test(n)).map((n) => this.entry(this.abs(at(n)), at(n)).catch(() => (this.links.some((l) => l.rel === at(n)) ? { name: n, rel: at(n), dir: true, kind: 'folder', size: 0, mtime: 0, ctime: 0, sync: 'lost' } : null))))).filter(Boolean);
+    const [found, hidden] = await Promise.all([fsp.readdir(dir, { withFileTypes: true }), synced ? hiddenIn(dir) : new Set()]);
+    const out = (await Promise.all(found.filter((d) => !JUNK.test(d.name)).map((d) => { const n = d.name; return this.entry(this.abs(at(n)), at(n)).catch(() => (this.links.some((l) => l.rel === at(n)) ? { name: n, rel: at(n), dir: true, kind: 'folder', size: 0, mtime: 0, ctime: 0, sync: 'lost' }
+      // Something Windows will not describe is still there, so it is shown rather than left out.
+      : { name: n, rel: at(n), dir: d.isDirectory(), kind: d.isDirectory() ? 'folder' : kindOf(n), size: 0, mtime: 0, ctime: 0, locked: true })); })));
     for (const e of out) if (hidden.has(e.name) || /^[.$]/.test(e.name)) e.hidden = true;
     // Counting what is in each folder is cheap in the library, but not in something like C:\Windows.
     if (!synced) await Promise.all(out.filter((e) => e.dir && e.sync !== 'lost').map(async (e) => {
