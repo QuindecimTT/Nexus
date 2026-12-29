@@ -69,6 +69,8 @@ if (process.platform === 'win32') {
         }, 0);
         return out;
       },
+      /** Whether this window is the one in use, asked of Windows because the browser engine can be behind on it. */
+      inFront(win) { return !win.isDestroyed() && BigInt(Front()) === BigInt(hwnd(win)); },
       activate(id) { const h = BigInt(id); if (Iconic(h)) Show(h, 9); ToFront(h); },
       minimize(id) { Show(BigInt(id), 6); },
       close(id) { Post(BigInt(id), 0x10, 0, 0); },

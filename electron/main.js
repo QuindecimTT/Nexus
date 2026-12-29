@@ -71,6 +71,7 @@ async function start() {
   if (store.data.version < 3) betterIcons().finally(() => store.update((d) => { d.version = 3; }));
   watchDesktop();
   setInterval(freezeWhenIdle, 15000);
+  setInterval(behind, 700);
   if (store.data.settings.updateOnStart && !TEST) setTimeout(() => updater.check(), 8000);
 
   watchLibrary();
@@ -184,11 +185,14 @@ function createMain(show) {
 // Used as the desktop, the dashboard stays behind every other window, and the sidebar appears while something else is in use.
 let raised = false, dialogs = 0;
 const desktop = () => store.data.settings.desktopMode;
+const inUse = (w) => (win32 ? win32.inFront(w) : BrowserWindow.getFocusedWindow() === w);
 function behind() {
-  if (!desktop() || freeze.on || dialogs || quitting || mainWin.isDestroyed() || !mainWin.isVisible() || BrowserWindow.getFocusedWindow() === mainWin) return;
+  if (!desktop() || freeze.on || dialogs || quitting || mainWin.isDestroyed() || !mainWin.isVisible() || mainWin.isMinimized()) return;
+  if (inUse(mainWin)) { if (barWin.isVisible()) barWin.hide(); return; }
+  if (barWin.isVisible()) return;
   raised = false;
   win32?.bottom(mainWin);
-  if (!barWin.isVisible()) showSidebar();
+  showSidebar();
 }
 
 // Windows shrinks a native fullscreen window by a pixel whenever it loses focus, which made the
