@@ -594,6 +594,7 @@ async function takeIcon(src) {
 const splitArgs = (s) => (s.match(/"[^"]*"|\S+/g) || []).map((a) => a.replace(/"/g, ''));
 
 async function open(target, args = '') {
+  if (desktop() && raised) { raised = false; win32?.bottom(mainWin); } // what opens belongs in front, even if it is slow to ask for the keyboard
   if (/^https?:\/\//i.test(target)) return openWeb(target);
   if (isUrl(target)) return shell.openExternal(target);
   if (!fs.existsSync(target)) throw new Error('That file is no longer where it was: ' + target);
