@@ -3,6 +3,7 @@ const { _electron } = require('playwright-core'); const input = require('./input
 const fs = require('fs'), os = require('os'), path = require('path'); const { spawn } = require('child_process');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
+  try { require('child_process').execFileSync(process.execPath, ['tests/explorer.js'], { stdio: 'inherit', timeout: 100000 }); } catch (e) { console.log(e.message); }
   spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(1500); grab('0-desktop');
   const app = await _electron.launch({ executablePath: require('electron'), args: ['.'], env: { ...process.env, NEXUS_TEST_DIR: dir } });
   const win = async (v) => { for (let i = 0; i < 100; i++) { const w = app.windows().find((x) => x.url().includes('view=' + v)); if (w) return w; await sleep(100); } throw new Error('no ' + v); };
