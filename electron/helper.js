@@ -4,19 +4,18 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const CODE = String.raw`
-using System; using System.Collections.Generic; using System.IO; using System.Linq; using System.Security.Cryptography; using System.Threading.Tasks;
+using System; using System.Collections.Generic; using System.IO; using System.Linq; using System.Security.Cryptography;
 using Windows.Foundation; using Windows.Media.Control; using Windows.Storage.Streams; using Windows.UI.Notifications; using Windows.UI.Notifications.Management;
 public static class NxHelp {
   static string dir; static GlobalSystemMediaTransportControlsSessionManager man; static Dictionary<string,string> logos = new Dictionary<string,string>();
   static string lastSong = "", art = null; static DateTime songAt;
-  static T Get<T>(IAsyncOperation<T> op) { var t = System.WindowsRuntimeSystemExtensions.AsTask(op); if (!t.Wait(4000)) throw new Exception("Windows did not answer."); return t.Result; }
+  static T Get<T>(IAsyncOperation<T> op) { for (int i = 0; op.Status == AsyncStatus.Started; i++) { if (i > 800) throw new Exception("Windows did not answer."); System.Threading.Thread.Sleep(5); } return op.GetResults(); }
   static string Save(IRandomAccessStreamReference r) {
     if (r == null) return null;
-    using (var s = Get(r.OpenReadAsync())) using (var m = new MemoryStream()) {
-      System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(s).CopyTo(m); var b = m.ToArray(); if (b.Length < 60 || b.Length > 20000000) return null;
-      string name; using (var h = SHA1.Create()) name = "play-" + BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").Substring(0, 20).ToLower() + (b[0] == 0x89 ? ".png" : ".jpg");
-      var f = Path.Combine(dir, name); if (!File.Exists(f)) File.WriteAllBytes(f, b); return name;
-    }
+    var s = Get(r.OpenReadAsync()); if (s.Size < 60 || s.Size > 20000000) return null;
+    var d = new DataReader(s.GetInputStreamAt(0)); uint n = Get(d.LoadAsync((uint)s.Size)); var b = new byte[n]; d.ReadBytes(b); if (n < 60) return null;
+    string name; using (var h = SHA1.Create()) name = "play-" + BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").Substring(0, 20).ToLower() + (b[0] == 0x89 ? ".png" : ".jpg");
+    var f = Path.Combine(dir, name); if (!File.Exists(f)) File.WriteAllBytes(f, b); return name;
   }
   static GlobalSystemMediaTransportControlsSession Now() {
     if (man == null) man = Get(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
@@ -85,7 +84,7 @@ let child = null, asked = new Map(), next = 0, falls = 0, rest, folder = '';
 function start() {
   if (child) return child;
   if (falls >= 3) throw new Error('Windows does not offer this here.');
-  const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT(folder), 'utf16le').toString('base64')],
+  const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-MTA', '-EncodedCommand', Buffer.from(SCRIPT(folder), 'utf16le').toString('base64')],
     { windowsHide: true, env: { ...process.env, NEXUS_HELP: Buffer.from(CODE).toString('base64') }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', err = ''; c.stdin.on('error', () => {});
   c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l === 'ready') { falls = 0; continue; } try { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); } catch {} } });

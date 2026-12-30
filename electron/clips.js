@@ -6,7 +6,7 @@ const win32 = require('./win32');
 const MOST = 60;
 class Clips {
   constructor({ dir, pinned, onChange, onPins }) { Object.assign(this, { dir, onChange, onPins }); this.list = pinned.map((c) => ({ ...c, pin: true })); this.count = win32?.copies() ?? null; this.last = ''; }
-  start() { if (this.count === null) this.read().then((c) => { this.last ||= c?.key || ''; }, () => {}); clearInterval(this.timer); this.timer = setInterval(() => this.look(), 700); }
+  start() { if (this.count === null) this.read().then((c) => { this.last ||= c?.key || ''; }, () => {}); clearInterval(this.timer); this.timer = setInterval(() => this.look(), win32 ? 250 : 700); }
   stop() { clearInterval(this.timer); this.timer = null; }
   async look() {
     if (this.busy) return; const n = win32?.copies() ?? null; if (win32 && n === this.count) return; this.count = n; this.busy = true;
