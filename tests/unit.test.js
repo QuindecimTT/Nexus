@@ -221,3 +221,9 @@ test('an update downloads in pieces, carries on after a break, and copes with a 
   await assert.rejects(make('0'.repeat(64)).download(), /did not match/);
   plain = true; assert.ok(fs.readFileSync(await make(sha).download()).equals(data)); srv.closeAllConnections(); srv.close();
 });
+
+test('the folder order chosen before 1.8 is kept', () => {
+  const { mergeSettings } = require('../electron/store');
+  assert.equal(mergeSettings({ files: { foldersFirst: false } }).files.folders, 'mixed'); assert.equal(mergeSettings({ files: { foldersFirst: true } }).files.folders, 'windows');
+  assert.equal(mergeSettings({ files: { foldersFirst: false, folders: 'first' } }).files.folders, 'first');
+});
