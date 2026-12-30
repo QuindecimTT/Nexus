@@ -341,6 +341,18 @@ class Library {
     return all.filter((_, i) => ok[i]).sort((a, b) => b.mtime - a.mtime);
   }
 
+  /** Folders in Documents with nothing in them yet. The others are known from the documents they hold. */
+  async docFolders() {
+    const out = [];
+    const visit = async (rel, depth) => {
+      const items = (await fsp.readdir(this.abs(rel), { withFileTypes: true }).catch(() => [{ name: '?' }])).filter((d) => !JUNK.test(d.name));
+      if (!items.length && depth) out.push(rel);
+      if (depth < 8) for (const d of items) if (d.isDirectory?.() && !/^([.$]|node_modules$)/.test(d.name) && out.length < 500) await visit(rel + '/' + d.name, depth + 1);
+    };
+    await visit('Documents', 0);
+    return out;
+  }
+
   async readDoc(rel) {
     const p = this.abs(rel);
     const ext = extOf(p);

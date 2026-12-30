@@ -14,6 +14,7 @@ const { windowOf } = require('./match');
 const { Updater, openSetup, PAGE } = require('./updates');
 const win32 = require('./win32');
 const bar = require('./taskbar');
+const pictures = require('./pictures');
 const icons = require('./icons');
 
 const TEST = !app.isPackaged && process.env.NEXUS_TEST_DIR;
@@ -152,7 +153,7 @@ function freezeWhenIdle() {
 
 app.on('second-instance', () => { if (!freeze.on && mainWin && !mainWin.isDestroyed()) showMain(); });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { bar.stop(); globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
+app.on('will-quit', () => { bar.stop(); pictures.stop(); globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
 app.on('before-quit', (e) => { if (freeze.on && !freeze.sessionEnding) e.preventDefault(); else quitting = true; });
 
 const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false };
@@ -534,10 +535,12 @@ async function serve(req) {
       return new Response(await fsp.readFile(f), { headers: { 'content-type': MIME[extOf(f)] || 'application/octet-stream' } });
     }
     if (u.host === 'icon') { const f = inside(dataDir('icons'), rel); return u.searchParams.has('veil') ? blurred(f) : sendFile(f, req); }
+    if (u.host === 'look') return asWindows(rel);
     // The library can hold anything, so only media is ever served from it, never pages or scripts.
     const abs = lib.abs(rel);
     if (!/^(image|video|audio)\//.test(MIME[extOf(abs)] || '')) return new Response('', { status: 415 });
-    if (u.host === 'thumb') return veiled(rel) ? blurred(await thumb(abs).catch(() => '')) : sendFile(await thumb(abs), req);
+    // Inside a blurred folder the pictures themselves can be clear, unless one was hidden by itself.
+    if (u.host === 'thumb') return (u.searchParams.has('clear') ? store.data.veiled.includes(rel) : veiled(rel)) ? blurred(await thumb(abs).catch(() => '')) : sendFile(await thumb(abs), req);
     if (u.host === 'file') return sendFile(abs, req);
   } catch {}
   return new Response('', { status: 404 });
@@ -567,6 +570,22 @@ async function blurred(file) {
   const tiny = img.resize({ width: 7, quality: 'best' }), size = tiny.getSize();
   // Drawn large and soft again, because a stretched tiny picture looks like squares.
   return new Response(`<svg xmlns="http://www.w3.org/2000/svg" width="${size.width * 60}" height="${size.height * 60}" viewBox="0 0 ${size.width} ${size.height}"><filter id="b" x="0" y="0" width="1" height="1"><feGaussianBlur stdDeviation=".7" edgeMode="duplicate"/></filter><image width="100%" height="100%" preserveAspectRatio="none" filter="url(#b)" href="${tiny.toDataURL()}"/></svg>`, { headers: { 'content-type': 'image/svg+xml' } });
+}
+
+/** What Explorer shows for something: a preview of what is in it, or the icon of its kind. A single dot means that Nexus should draw its own. */
+const DOT = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), noLook = new Map();
+async function asWindows(rel) {
+  const png = (b) => new Response(b, { headers: { 'content-type': 'image/png', 'cache-control': b === DOT ? 'no-store' : 'max-age=31536000' } });
+  // A folder preview shows what is inside, so there is none for anything blurred, or for a folder that holds something blurred.
+  if (!win32 || veiled(rel) || store.data.veiled.some((v) => v.startsWith(rel + '/'))) return png(DOT);
+  const abs = lib.abs(rel), st = await fsp.stat(abs), dir = st.isDirectory(), key = crypto.createHash('sha1').update('look' + abs + st.mtimeMs + st.size).digest('hex'), file = dataDir('thumbs', key + '.png');
+  if (fs.existsSync(file)) return png(await fsp.readFile(file));
+  if (st.size > 1024 && st.blocks === 0) return png(DOT); // still in the cloud, and looking inside would download it
+  if (Date.now() - (noLook.get(key) || 0) < 6e4) return png(DOT);
+  const p = await pictures.picture(abs, 256, !dir), img = p && nativeImage.createFromBitmap(Buffer.from(p.bgra), { width: p.w, height: p.h });
+  if (!img || img.isEmpty()) { noLook.set(key, Date.now()); return png(DOT); }
+  const out = img.toPNG(); await fsp.writeFile(file, out).catch(() => {});
+  return png(out);
 }
 
 let thumbSlots = 4; const thumbQueue = [];
@@ -770,7 +789,7 @@ function repoint(from, to) {
   const fix = (r) => (r === from ? to : r?.startsWith(from + '/') ? to + r.slice(from.length) : r);
   store.update((d) => {
     d.settings.home.photosFrom = fix(d.settings.home.photosFrom);
-    d.pins = d.pins.map(fix); d.veiled = d.veiled.map(fix); d.leftOut = d.leftOut.map(fix); d.covers = Object.fromEntries(Object.entries(d.covers).map(([k, v]) => [fix(k), v]));
+    d.pins = d.pins.map(fix); d.veiled = d.veiled.map(fix); d.leftOut = d.leftOut.map(fix); d.notInAll = d.notInAll.map(fix); d.blurInside = d.blurInside.map(fix); d.covers = Object.fromEntries(Object.entries(d.covers).map(([k, v]) => [fix(k), v]));
     d.recents = d.recents.map((r) => (r.rel ? { ...r, rel: fix(r.rel), name: path.posix.basename(fix(r.rel)) } : r));
   });
 }
@@ -798,6 +817,9 @@ async function libraryPlace(dir) {
   return { to, same: to === lib.root, library: to !== lib.root && await isLibrary(to) };
 }
 
+/** Windows ships a tar that writes .zip files. */
+const zipTo = (out, dir, names) => new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', out, ...names.map((n) => './' + n)], { cwd: dir, windowsHide: true, maxBuffer: 1e7 }, (e) => (e ? no(new Error('Windows could not make the .zip.')) : ok())));
+
 const saveDialog = (opts) => { dialogs++; return dialog.showSaveDialog(mainWin, opts).finally(() => setTimeout(() => dialogs--, 300)); };
 async function pick(opts) {
   const win = BrowserWindow.getFocusedWindow() || mainWin;
@@ -822,7 +844,7 @@ const api = {
   state: () => store.view(),
   atPage: (p) => { tabNow = String(p); send(barWin, 'page', tabNow); },
   peek: async (rel) => { const f = await fsp.open(lib.abs(rel)); try { const b = Buffer.alloc(6000); const { bytesRead } = await f.read(b, 0, 6000, 0); const t = b.subarray(0, bytesRead); return t.includes(0) ? null : t.toString('utf8'); } finally { await f.close(); } },
-  info: () => ({ page: tabNow, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, libraryLost, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
+  info: () => ({ page: tabNow, engines: Object.fromEntries(Object.entries(web.ENGINES).map(([k, v]) => [k, v[0]])), browsers: web.browsers(), library: lib.root, program: process.execPath, data: app.getPath('userData'), libraryLost, version: app.getVersion(), indexed: index.entries.length, user: os.userInfo().username, full, windows: process.platform === 'win32' }),
   system: async () => {
     const d = await fsp.statfs(lib.root);
     return { cpu: cpuLoad(), mem: 1 - os.freemem() / os.totalmem(), memTotal: os.totalmem(), disk: 1 - d.bavail / d.blocks, diskFree: d.bavail * d.bsize, up: os.uptime() };
@@ -894,7 +916,7 @@ const api = {
     if (b?.nexusBackup !== 1) throw new Error('That is not a Nexus backup.');
     for (const [n, data] of Object.entries(b.icons || {})) if (/^(auto|own)-[a-f0-9]+\.\w+$/.test(n) && data) await fsp.writeFile(dataDir('icons', n), Buffer.from(data, 'base64'));
     const list = (v) => (Array.isArray(v) ? v : []);
-    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'veiled', 'leftOut', 'tasks']) d[k] = list(b[k]); d.covers = Object.fromEntries(Object.entries(b.covers || {}).filter(([, v]) => typeof v === 'string' && fs.existsSync(dataDir('icons', path.basename(v))))); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
+    store.update((d) => { d.settings = mergeSettings(b.settings); d.tabs = mergeTabs(list(b.tabs)); for (const k of ['apps', 'synced', 'links', 'pins', 'veiled', 'leftOut', 'notInAll', 'blurInside', 'tasks']) d[k] = list(b[k]); d.covers = Object.fromEntries(Object.entries(b.covers || {}).filter(([, v]) => typeof v === 'string' && fs.existsSync(dataDir('icons', path.basename(v))))); if (typeof b.note === 'string') d.note = b.note; if (!(b.version >= 3)) pointAtPictures(d, path.join(lib.root, 'Gallery'), path.join(lib.root, 'Pictures')); });
     lib.synced = store.data.synced; lib.links = store.data.links; lib.fresh();
     watchLibrary(); loginItem(); taskbar();
     registerKeys(); placeSidebar(); reindex();
@@ -975,6 +997,28 @@ const api = {
     if (open.length) { putAway = open; win32?.hideAll(open); return 'cleared'; }
     const back = putAway; putAway = []; win32?.bringBack(back); return back.length ? 'back' : 'none';
   },
+  // sending over Bluetooth
+  sendList: (rels) => Promise.all(rels.slice(0, 200).map(async (rel) => { const p = await lib.properties(rel); return { rel, name: p.name, path: p.path, dir: p.dir, kind: p.dir ? 'folder' : kindOf(p.name), size: p.size }; })),
+  bluetooth: () => (TEST && !win32 ? global.nexusTest.bluetooth || { has: true, on: true } : bar.bluetooth()),
+  /** Opens the Bluetooth window of Windows with these files in it. The person chooses the device there, every time. */
+  bluetoothSend: async (rels) => {
+    if (!rels.length) throw new Error('Choose something to send first.');
+    const tmp = path.join(app.getPath('temp'), 'nexus-send-' + id()), files = [];
+    const tidy = () => fsp.rm(tmp, { recursive: true, force: true }).catch(() => {}); // only the .zip files made here
+    try {
+      for (const r of rels) {
+        const abs = lib.abs(r);
+        if (!(await fsp.stat(abs)).isDirectory()) { files.push(abs); continue; }
+        await fsp.mkdir(tmp, { recursive: true });
+        const out = await uniquePath(path.join(tmp, safeName(path.basename(abs)) + '.zip'));
+        if (win32) await zipTo(out, path.dirname(abs), [path.basename(abs)]);
+        files.push(out);
+      }
+      if (TEST) global.nexusTest.sent = files;
+      if (win32) await require('./bluetooth').send(files, tidy);
+    } catch (e) { tidy(); throw e; }
+    if (win32) { const w = openWindows().find((x) => /\\fsquirt\.exe$/i.test(x.exe)); if (w) { if (desktop() && raised) { raised = false; win32.bottom(mainWin); } win32.activate(w.id); } }
+  },
   // the right end of the taskbar
   tray: () => (TEST && global.nexusTest.tray) || { net: bar.online(), battery: win32?.battery() || null },
   sound: async () => {
@@ -1042,6 +1086,8 @@ const api = {
   unsyncFolder: (sid) => { store.update((d) => { d.synced = d.synced.filter((x) => x.id !== sid); d.pins = d.pins.filter((x) => !x.startsWith('@' + sid)); d.recents = d.recents.filter((x) => !x.rel?.startsWith('@' + sid)); }); lib.synced = store.data.synced; reindex(); },
   renameSynced: (sid, name) => store.update((d) => { const s = d.synced.find((x) => x.id === sid); if (s && name.trim()) s.name = name.trim().slice(0, 60); }),
   watchView: (rel) => watchView(rel),
+  /** Downloads keeps an order of its own, the way Explorer does it. */
+  isDownloads: (rel) => { const p = lib.abs(rel).toLowerCase(); return p === path.resolve(TEST && !win32 ? path.join(TEST, 'Downloads') : app.getPath('downloads')).toLowerCase(); },
   copy: async (rels, dest) => lib.copy(rels, dest),
   newFile: (rel, name) => lib.newFile(rel, name),
   properties: (rel) => lib.properties(rel),
@@ -1052,8 +1098,7 @@ const api = {
     const dir = path.dirname(lib.abs(rels[0]));
     if (rels.some((r) => path.dirname(lib.abs(r)) !== dir)) throw new Error('Select things from one folder to zip them together.');
     const out = await uniquePath(path.join(lib.abs(dest), (rels.length === 1 ? path.parse(lib.abs(rels[0])).name : path.basename(dir) || 'Archive') + '.zip'));
-    // Windows ships a tar that writes .zip files.
-    await new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'tar.exe'), ['-a', '-c', '-f', out, ...rels.map((r) => './' + path.basename(lib.abs(r)))], { cwd: dir, windowsHide: true, maxBuffer: 1e7 }, (e) => (e ? no(new Error('Windows could not make the .zip.')) : ok())));
+    await zipTo(out, dir, rels.map((r) => path.basename(lib.abs(r))));
     return lib.rel(out);
   },
 
@@ -1132,15 +1177,22 @@ const api = {
   list: (rel) => lib.list(rel),
   mkdir: (rel, name) => lib.mkdir(rel, name),
   rename: async (rel, name) => { const to = await lib.rename(rel, name); repoint(rel, to); return to; },
-  move: async (rels, dest) => { for (const r of rels) repoint(r, await lib.move(r, dest)); },
+  move: async (rels, dest) => { const out = []; for (const r of rels) { const to = await lib.move(r, dest); repoint(r, to); out.push(to); } return out; },
   trash: async (rels) => {
     const all = rels.map((r) => lib.own(r));
     for (const p of all) await shell.trashItem(p);
     lib.fresh();
     const gone = (x) => x && rels.some((r) => x === r || x.startsWith(r + '/'));
-    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.veiled = d.veiled.filter((x) => !gone(x)); d.leftOut = d.leftOut.filter((x) => !gone(x)); d.covers = Object.fromEntries(Object.entries(d.covers).filter(([k]) => !gone(k))); d.recents = d.recents.filter((x) => !gone(x.rel)); });
+    store.update((d) => { d.pins = d.pins.filter((x) => !gone(x)); d.veiled = d.veiled.filter((x) => !gone(x)); d.leftOut = d.leftOut.filter((x) => !gone(x)); d.notInAll = d.notInAll.filter((x) => !gone(x)); d.blurInside = d.blurInside.filter((x) => !gone(x)); d.covers = Object.fromEntries(Object.entries(d.covers).filter(([k]) => !gone(k))); d.recents = d.recents.filter((x) => !gone(x.rel)); });
   },
   reveal: (p) => shell.showItemInFolder(path.isAbsolute(p) ? p : lib.abs(p)),
+  /** Shows where Nexus itself is: the program, or the folder with its settings. */
+  openPlace: (what) => {
+    if (!['program', 'data'].includes(what)) throw new Error('Not allowed.');
+    if (TEST) { global.nexusTest.place = what; return; }
+    if (what === 'program') return shell.showItemInFolder(process.execPath);
+    return shell.openPath(app.getPath('userData')).then(() => {});
+  },
   openLibrary: (rel) => shell.openPath(lib.abs(rel || '')).then(() => {}),
   openFile: async (rel) => { await open(lib.abs(rel)); remember({ rel, name: path.posix.basename(rel), kind: kindOf(rel) }); },
   openExternalPath: async (p) => { await open(p); remember({ path: p, name: path.basename(p), kind: fs.statSync(p).isDirectory() ? 'folder' : kindOf(p) }); },
@@ -1170,6 +1222,10 @@ const api = {
     for (const f of await lib.walk()) if (f.kind === 'image' || f.kind === 'video') for (let d = path.posix.dirname(f.rel); d !== '.'; d = path.posix.dirname(d)) n.set(d, (n.get(d) || 0) + 1);
     return [...n].filter(([rel]) => rel !== 'Pictures' && !leftOut(rel)).map(([rel, count]) => ({ rel, count })).sort((a, b) => a.rel.localeCompare(b.rel));
   },
+  /** Keep a folder out of "All pictures", and so off the home page, while it stays under Folders. */
+  skipInAll: (rel, on) => store.update((d) => { d.notInAll = rel === null ? [] : d.notInAll.filter((x) => x !== rel); if (rel && on) d.notInAll.push(String(rel)); }),
+  /** Whether the pictures inside a blurred folder are blurred too. */
+  blurInside: (rel, on) => store.update((d) => { d.blurInside = d.blurInside.filter((x) => x !== rel); if (on) d.blurInside.push(String(rel)); }),
   veil: (rel, on) => store.update((d) => { d.veiled = d.veiled.filter((x) => x !== rel); if (on) d.veiled.push(String(rel)); }),
   /** A thumbnail of the person's own: `from` is a picture in the library, null asks for a file, and false goes back to the usual one. */
   setCover: async (rel, from = null) => {
@@ -1182,7 +1238,7 @@ const api = {
   },
   album: (rel) => lib.album(rel, store.data.settings.numbering),
   /** Every picture in the library, the newest here first. A copied picture keeps its old date, so when it arrived counts too. */
-  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => (f.kind === 'image' || f.kind === 'video') && !leftOut(f.rel)).sort((a, b) => at(b) - at(a)); },
+  photos: async () => { const at = (f) => Math.max(f.mtime, f.ctime || 0); return (await lib.walk()).filter((f) => (f.kind === 'image' || f.kind === 'video') && !leftOut(f.rel) && !store.data.notInAll.some((v) => f.rel.startsWith(v + '/'))).sort((a, b) => at(b) - at(a)); },
   /** Random pictures. The same seed gives the same ones, so they stay put while files come and go. */
   somePhotos: async (n, from = '*', seed = '') => (await api.photos()).filter((f) => f.kind === 'image' && !f.cloud && !veiled(f.rel) && (from === '*' || path.posix.dirname(f.rel) === (from || '.') || (from && f.rel.startsWith(from + '/'))))
     .map((f) => [crypto.createHash('md5').update(seed + f.rel).digest('hex'), f]).sort((a, b) => (a[0] < b[0] ? -1 : 1)).slice(0, n).map(([, f]) => f),
@@ -1201,7 +1257,9 @@ const api = {
 
   // documents
   docs: () => lib.docs(),
-  newDoc: (name, body, as) => lib.createDoc(name, body, (as || store.data.settings.docType) === 'txt' ? 'txt' : 'html'),
+  fonts: () => bar.fonts(),
+  docFolders: () => lib.docFolders(),
+  newDoc: (name, body, as, where) => lib.createDoc(name, body, (as || store.data.settings.docType) === 'txt' ? 'txt' : 'html', where || 'Documents'),
   /** From plain text to a document with formatting. Nothing is lost that way, so the text file goes to the Recycle Bin. */
   formatDoc: async (rel, html) => {
     const old = lib.own(rel), to = await lib.createDoc(path.parse(old).name, html, 'html', path.posix.dirname(rel));

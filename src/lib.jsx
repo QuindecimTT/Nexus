@@ -8,11 +8,14 @@ export const useNexus = () => useContext(Ctx);
 
 const enc = (rel) => rel.split('/').map(encodeURIComponent).join('/');
 // Which thumbnails are blurred or replaced. The app sets this whenever its state changes.
-let look = { veiled: [], covers: {} };
-export const setThumbs = (s) => { look = s; };
-export const hasCover = (rel) => !!look.covers[rel];
-export const isVeiled = (rel) => look.veiled.some((v) => rel === v || rel.startsWith(v + '/'));
-export const thumb = (e) => { const own = look.covers[e.rel], veil = isVeiled(e.rel) ? '&veil=1' : ''; return own ? `nexus://icon/${own}?own${veil}` : `nexus://thumb/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}${veil}`; };
+let looks = { veiled: [], covers: {} };
+export const setThumbs = (s) => { looks = s; };
+export const hasCover = (rel) => !!looks.covers[rel];
+const inVeil = (rel) => looks.veiled.some((v) => rel === v || rel.startsWith(v + '/'));
+/** Takes an address, or an entry. An entry marked `clear` is seen inside its blurred folder, so only its own blur counts. */
+export const isVeiled = (e) => (e.clear ? looks.veiled.includes(e.rel) : inVeil(e.rel ?? e));
+export const look = (e) => `nexus://look/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;
+export const thumb = (e) => { const own = looks.covers[e.rel], veil = isVeiled(e) ? '&veil=1' : e.clear ? '&clear=1' : ''; return own ? `nexus://icon/${own}?own${veil}` : `nexus://thumb/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}${veil}`; };
 export const full = (e) => `nexus://file/${enc(e.rel)}?v=${Math.round(e.mtime || 0)}`;
 export const iconUrl = (name) => `nexus://icon/${name}`;
 

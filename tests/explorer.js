@@ -1,10 +1,10 @@
 // Windows only: how Explorer itself arranges the Downloads folder, so Nexus can be compared with it.
 const { execFileSync, spawn } = require('child_process'); const fs = require('fs'), os = require('os'), path = require('path'); const { grab } = require('./screen');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), ps = (s) => execFileSync('powershell', ['-NoProfile', '-Command', s], { timeout: 40000 }).toString().trim();
-const dir = path.join(os.homedir(), 'Downloads'), DAY = 864e5;
+const DL = path.join(os.homedir(), 'Downloads'), dir = DL, DAY = 864e5;
 /** Name, folder, and how many days ago it was changed. */
-const THINGS = [['new.txt', 0, 0.01], ['Fresh folder', 1, 0.02], ['old picture.png', 0, 400], ['Old folder', 1, 500], ['week.txt', 0, 5], ['Week folder', 1, 6], ['yesterday.png', 0, 1], ['Month folder', 1, 20], ['month.txt', 0, 21]];
-function fill() {
+const THINGS = [['new.txt', 0, 0.002], ['Newest folder', 1, 0.001], ['old picture.png', 0, 400], ['Old folder', 1, 500], ['week.txt', 0, 5], ['Week folder', 1, 6], ['yesterday.png', 0, 1], ['Month folder', 1, 20], ['month.txt', 0, 21]];
+function fill(dir = DL) {
   fs.mkdirSync(dir, { recursive: true });
   for (const [n, folder, days] of THINGS) { const p = path.join(dir, n); if (folder) { fs.mkdirSync(p, { recursive: true }); fs.writeFileSync(path.join(p, 'in.txt'), 'x'); } else fs.writeFileSync(p, 'x'); const t = new Date(Date.now() - days * DAY); fs.utimesSync(p, t, t); }
 }
@@ -17,26 +17,23 @@ $e.FindAll('Descendants',$c) | % { $_.Current } | ? { $_.ClassName -in 'UIItem',
   return out;
 }
 const shut = () => { try { ps(`(New-Object -ComObject Shell.Application).Windows() | ? { $_.LocationURL -like '*Downloads' } | % { $_.Quit() }`); } catch {} };
-module.exports = { fill, order, shut, dir, THINGS };
-if (require.main === module) (async () => {
-  fill();
-  for (const s of ['', 'prop:-System.DateModified;', 'prop:System.DateModified;', 'prop:-System.ItemNameDisplay;']) { try { console.log('---', s || 'as it comes'); console.log(await order(s)); grab('30-explorer' + (s ? s.length : '')); } catch (e) { console.log(e.message.slice(0, 500)); } shut(); await sleep(800); }
-  // What "Send to > Bluetooth" really starts.
-  const cs = path.join(os.tmpdir(), 'send.ps1');
-  fs.writeFileSync(cs, `Add-Type -TypeDefinition @'
-using System; using System.Runtime.InteropServices; using System.Runtime.InteropServices.ComTypes;
-[ComImport, Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IItem { [PreserveSig] int BindToHandler(IntPtr bc, ref Guid h, ref Guid iid, [MarshalAs(UnmanagedType.IUnknown)] out object o); }
-[ComImport, Guid("00000122-0000-0000-C000-000000000046"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IDrop { [PreserveSig] int DragEnter([MarshalAs(UnmanagedType.IUnknown)] object d, uint k, long pt, ref uint e); [PreserveSig] int DragOver(uint k, long pt, ref uint e); [PreserveSig] int DragLeave(); [PreserveSig] int Drop([MarshalAs(UnmanagedType.IUnknown)] object d, uint k, long pt, ref uint e); }
-public static class S { [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=false)] static extern void SHCreateItemFromParsingName(string p, IntPtr bc, ref Guid iid, out IItem i);
- public static string Go(string lnk, string file) { var ii=new Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe"); IItem a,b; SHCreateItemFromParsingName(lnk, IntPtr.Zero, ref ii, out a); SHCreateItemFromParsingName(file, IntPtr.Zero, ref ii, out b);
-  var ui=new Guid("3981e225-f559-11d3-8e3a-00c04f6837d5"); var dob=new Guid("b8c0bd9f-ed24-455c-83e6-d5390c4fe8c4"); var id=new Guid("00000122-0000-0000-C000-000000000046"); var idd=new Guid("0000010e-0000-0000-C000-000000000046"); object t,d;
-  int r1=a.BindToHandler(IntPtr.Zero, ref ui, ref id, out t), r2=b.BindToHandler(IntPtr.Zero, ref dob, ref idd, out d); if(r1<0||r2<0) return "bind "+r1.ToString("x")+" "+r2.ToString("x"); uint e=7; var dt=(IDrop)t; int r3=dt.DragEnter(d,1,0,ref e); uint e2=e; int r4=dt.Drop(d,1,0,ref e2); return "enter "+r3.ToString("x")+" effect "+e+" drop "+r4.ToString("x"); } }
-'@
-$l=[Environment]::GetFolderPath('SendTo')+'\\Bluetooth File Transfer.LNK'
-[S]::Go($l, '${path.join(dir, 'new.txt')}')
-Start-Sleep 4
-Get-CimInstance Win32_Process -Filter "Name='fsquirt.exe'" | % { 'command ' + $_.CommandLine }`);
-  try { console.log(execFileSync('powershell', ['-NoProfile', '-STA', '-ExecutionPolicy', 'Bypass', '-File', cs], { timeout: 40000 }).toString()); } catch (e) { console.log(String(e.stderr || e.message).slice(0, 600)); } grab('31-sendto'); try { ps('gps fsquirt | spps'); } catch {}
-  for (const a of [['-send', path.join(dir, 'new.txt')], ['-send']]) try { const c = spawn('C:\\Windows\\System32\\fsquirt.exe', a, { stdio: 'ignore' }); c.on('error', (e) => console.log('fsquirt', e.message)); await sleep(2500); grab('32-send' + a.length); c.kill(); } catch (e) { console.log(e.message.slice(0, 300)); }
-  try { const b = fs.readFileSync('C:\\Windows\\System32\\fsquirt.exe'), t = [...b.toString('utf16le').matchAll(/[\x20-\x7e]{4,}/g), ...b.subarray(1).toString('utf16le').matchAll(/[\x20-\x7e]{4,}/g), ...b.toString('latin1').matchAll(/[\x20-\x7e]{5,}/g)].map((m) => m[0]); console.log([...new Set(t.filter((x) => x.length < 90 && /^[-/]\w|usage|drop|clsid|\{[0-9A-F]{8}-|SendTo|DragQuery|CommandLine/i.test(x)))].slice(0, 80).join('\n')); } catch (e) { console.log(e.message); }
-})();
+module.exports = async ({ app, p, call, ok }) => {
+  try {
+    fill(); const made = path.join(DL, 'With pictures'); fs.mkdirSync(made, { recursive: true });
+    const pic = await app.evaluate(({ nativeImage }) => { const b = Buffer.alloc(600 * 400 * 4); for (let i = 0; i < b.length; i += 4) { b[i] = 40; b[i + 1] = (i / 2400) % 255; b[i + 2] = 220; b[i + 3] = 255; } return nativeImage.createFromBitmap(b, { width: 600, height: 400 }).toJPEG(90).toString('base64'); });
+    for (const n of ['one.jpg', 'two.jpg']) fs.writeFileSync(path.join(made, n), Buffer.from(pic, 'base64')); fs.copyFileSync('C:\\Windows\\regedit.exe', path.join(DL, 'program.exe'));
+    // The same folder, side by side with Explorer.
+    let theirs = []; try { const out = await order(''); console.log(out.split(/\r?\n/)[0]); theirs = out.split(/\r?\n/).filter((l) => l.startsWith('UIItem|')).map((l) => l.split('|')[1]); grab('30-explorer'); } finally { shut(); }
+    await call('dashboard'); await call('syncFolders', [DL]); await call('settings', { files: { view: 'medium' } }); const rel = await call('relOf', DL); await p.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'This PC', exact: true }).click(); await p.locator('.drive', { hasText: 'Downloads' }).last().click(); await p.locator('.entry', { hasText: 'old picture' }).waitFor(); await sleep(6000); grab('33-nexus-downloads');
+    const bare = (n) => n.replace(/\.\w+$/, ''), mine = (await p.locator('.entry b').allTextContents()).map(bare); theirs = theirs.map(bare); ok('Downloads is in the same order as in Explorer', theirs.length > 8 && mine.join() === theirs.join(), JSON.stringify([mine, theirs]));
+    const look = (n) => p.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); return i.naturalWidth; }, `nexus://look/${encodeURIComponent(rel)}/${encodeURIComponent(n)}?t=1`);
+    for (const n of ['program.exe', 'With pictures', 'new.txt']) { const w = await look(n); ok('Windows gives a picture for ' + n, w > 30, String(w)); }
+    console.log('empty folder', await look('Old folder'));
+    const f = await call('fonts'); ok('the fonts of Windows are listed', f.includes('Arial') && f.length > 20, String(f.length)); console.log('bluetooth', JSON.stringify(await call('bluetooth').catch((e) => e.message)));
+    // Opened by Nexus with two files and a folder. There is no device here, so it ends at the choice.
+    await call('bluetoothSend', [rel + '/new.txt', rel + '/week.txt', rel + '/With pictures']); await sleep(2000); grab('34-bluetooth');
+    const said = ps(`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $q=Get-Process fsquirt | select -First 1; $a=[Windows.Automation.AutomationElement]; $e=$a::FromHandle($q.MainWindowHandle); $e.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) | % { $_.Current.Name }`); ok('Bluetooth asks where to send it', /where to send/i.test(said), said.replace(/\s+/g, ' ').slice(0, 200)); const front = (await call('windows')).find((w) => w.front)?.exe || ''; ok('and its window is in front', /fsquirt/i.test(front), front);
+    ps('Get-Process fsquirt | Stop-Process'); await sleep(1500); ok('the .zip made for it is gone afterwards', !fs.readdirSync(os.tmpdir()).some((n) => n.startsWith('nexus-send-')));
+  } catch (e) { ok('Explorer, thumbnails and Bluetooth', false, String(e.stack).slice(0, 900)); }
+};
+Object.assign(module.exports, { fill, order, shut, dir, THINGS });

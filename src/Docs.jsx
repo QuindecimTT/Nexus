@@ -16,13 +16,15 @@ import Typography from '@tiptap/extension-typography';
 import { Placeholder, CharacterCount } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
 import {
+  ChevronRight, CornerUpLeft, Folder, FolderInput, FolderPlus,
   AlignCenter, AlignJustify, AlignLeft, AlignRight, Baseline, Bold, Check, Code, CodeSquare, Download, Eraser, ExternalLink, FilePlus2, FileText, Highlighter, ImagePlus,
   IndentDecrease, IndentIncrease, Italic, Link2, List, ListChecks, ListOrdered, ListTree, Minus, Moon, PanelLeft, Pencil, Quote, Redo2, Replace, Search, Strikethrough, Subscript as Sub, Sun, Superscript as Sup, Table2, Trash2, Underline, Undo2, X,
 } from 'lucide-react';
+import { FontPick } from './Fonts.jsx';
+import { bluetoothRow } from './Send.jsx';
 import { ago, call, docTitle, nx, useLoad, useNexus } from './lib.jsx';
-import { Ask, Btn, Empty, MenuAt, useDrop } from './ui.jsx';
+import { Ask, Btn, Empty, MenuAt, Modal, useDrop } from './ui.jsx';
 
-const FONTS = [['', 'Default'], ['Calibri', 'Calibri'], ['Arial', 'Arial'], ['"Segoe UI"', 'Segoe UI'], ['Verdana', 'Verdana'], ['Georgia', 'Georgia'], ['"Times New Roman"', 'Times New Roman'], ['Cambria', 'Cambria'], ['Garamond', 'Garamond'], ['"Lora Variable"', 'Lora'], ['"Comic Sans MS"', 'Comic Sans'], ['"Courier New"', 'Courier New'], ['Consolas', 'Consolas']];
 const SIZES = [10, 11, 12, 14, 16, 18, 20, 24, 30, 36, 48, 64, 80];
 const COLORS = ['#e5484d', '#f2762e', '#d9a514', '#2f9e5b', '#1e9bb8', '#3b7ddd', '#7a5af0', '#d6409f', '#8b6b4e', '#6b7280', '#111318', '#ffffff'];
 const MARKS = ['#fff0a3', '#ffd2a8', '#ffc4cf', '#e2ccff', '#c3dcff', '#bdeee6', '#c9efbe', '#dfe2e8'];
@@ -126,7 +128,7 @@ function Toolbar({ editor, plain, onFormat }) {
       <span className="grp">{undo}</span>
       <span className="grp">
         <select aria-label="Paragraph style" value={style} onChange={(e) => { const v = e.target.value; v === 'p' ? c().setParagraph().run() : v === 'code' ? c().setCodeBlock().run() : c().setHeading({ level: +v[1] }).run(); }}><option value="p">Normal text</option>{[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={'h' + n}>Heading {n}</option>)}<option value="code">Code block</option></select>
-        <select aria-label="Font" value={ts.fontFamily?.replace(/'/g, '"') || ''} style={{ width: 118 }} onChange={(e) => (e.target.value ? c().setFontFamily(e.target.value).run() : c().unsetFontFamily().run())}>{FONTS.map(([v, t]) => <option key={t} value={v}>{t}</option>)}</select>
+        <FontPick value={ts.fontFamily} onPick={(f) => (f ? c().setFontFamily(f).run() : c().unsetFontFamily().run())} />
         <select aria-label="Font size" value={size} style={{ width: 66 }} onChange={(e) => (e.target.value ? c().setFontSize(e.target.value + 'px').run() : c().unsetFontSize().run())}><option value="">Auto</option>{(size && !SIZES.includes(size) ? [size, ...SIZES] : SIZES).map((n) => <option key={n}>{n}</option>)}</select>
       </span>
       <span className="grp">
@@ -239,8 +241,10 @@ function Editor({ rel, file, onRenamed }) {
 }
 
 export default function Docs({ route }) {
-  const { state, go, run, toast, confirm, newDoc } = useNexus();
-  const [docs, reload] = useLoad(() => call('docs'), []);
+  const { state, go, run, toast, confirm, newDoc, send, flushers } = useNexus();
+  const [docs, reloadDocs] = useLoad(() => call('docs'), []), [bare, reloadBare] = useLoad(() => call('docFolders'), []), reload = () => { reloadDocs(); reloadBare(); };
+  const [opened, setOpened] = useState(() => { try { return new Set(JSON.parse(localStorage.docFolders)); } catch { return new Set(); } }), [aim, setAim] = useState(null), [moving, setMoving] = useState(null);
+  const fold = (rel, on) => setOpened((s) => { const n = new Set(s); (on ?? !n.has(rel)) ? n.add(rel) : n.delete(rel); localStorage.docFolders = JSON.stringify([...n]); return n; });
   const [file, setFile] = useState(null);
   const [q, setQ] = useState('');
   const [menu, setMenu] = useState(null);
@@ -255,16 +259,40 @@ export default function Docs({ route }) {
     return () => { live = false; };
   }, [route.doc, nonce]);
   const list = (Array.isArray(docs) ? docs : []).filter((d) => d.name.toLowerCase().includes(q.toLowerCase()));
+  // Folders are the real ones in Documents. A document anywhere else in the library is in the loose list.
+  const dirOf = (rel) => rel.split('/').slice(0, -1).join('/'), last = (rel) => rel.split('/').pop(), inDocs = (rel) => rel.startsWith('Documents/');
+  const folders = useMemo(() => {
+    const all = new Set(), up = (d) => { for (; inDocs(d); d = dirOf(d)) all.add(d); };
+    for (const d of Array.isArray(docs) ? docs : []) up(dirOf(d.rel)); for (const f of Array.isArray(bare) ? bare : []) up(f);
+    return [...all].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  }, [docs, bare]);
+  useEffect(() => { for (let d = dirOf(route.doc || ''); inDocs(d); d = dirOf(d)) fold(d, true); }, [route.doc]);
+  /** The open document may be what is moved, so what was typed is saved first, and it stays open afterwards. */
+  const relocate = (from, act) => run(async () => { await Promise.all([...flushers].map((f) => f())); const to = await act(), at = route.doc; if (at && (at === from || at.startsWith(from + '/'))) go({ page: 'docs', doc: to + at.slice(from.length) }); reload(); });
+  const move = (rel, dest) => { if (dirOf(rel) === dest || rel === dest || dest.startsWith(rel + '/')) return; relocate(rel, async () => { const [to] = await call('move', [rel], dest); if (dest !== 'Documents') fold(dest, true); toast(`Moved to ${last(dest)}.`); return to; }); };
+  const mk = (into = 'Documents') => setAsk({ title: 'New folder', label: 'Folder name', value: 'New folder', ok: 'Create', onDone: (v) => run(async () => { const to = await call('mkdir', into, v); fold(into, true); fold(to, true); reload(); }) });
+  const onto = (dest) => ({
+    onDragOver: (e) => { const t = e.dataTransfer.types; if (!t.includes('nexus/files') && !t.includes('Files')) return; e.preventDefault(); e.stopPropagation(); if (t.includes('Files')) e.dataTransfer.dropEffect = 'copy'; if (aim !== dest) setAim(dest); },
+    onDragLeave: (e) => { if (!e.currentTarget.contains(e.relatedTarget)) setAim(null); },
+    onDrop: (e) => { const d = e.dataTransfer.getData('nexus/files'); setAim(null); e.preventDefault(); if (d) { e.stopPropagation(); for (const r of JSON.parse(d)) move(r, dest); return; } e.nativeEvent.taken = true; const p = [...e.dataTransfer.files].map((f) => window.nexus.pathOf(f)).filter(Boolean); if (p.length) run(async () => { const n = await call('import', p, dest); toast(`${n.length} added to ${last(dest)}.`); reload(); }); },
+  });
+  const lift = (rel) => ({ draggable: true, onDragStart: (e) => { e.stopPropagation(); e.dataTransfer.setData('nexus/files', JSON.stringify([rel])); e.dataTransfer.effectAllowed = 'copyMove'; } });
+  const folderMenu = (e, rel) => { e.preventDefault(); e.stopPropagation(); const n = (Array.isArray(docs) ? docs : []).filter((d) => d.rel.startsWith(rel + '/')).length; setMenu({ x: e.clientX, y: e.clientY, items: [['New document here', FilePlus2, () => newDoc(rel)], ['New folder here', FolderPlus, () => mk(rel)], ['Rename', Pencil, () => setAsk({ title: 'Rename folder', label: 'Folder name', value: last(rel), onDone: (v) => relocate(rel, async () => { const to = await call('rename', rel, v); fold(to, opened.has(rel)); return to; }) })], ...(dirOf(rel) === 'Documents' ? [] : [['Take out of this folder', CornerUpLeft, () => move(rel, dirOf(dirOf(rel)))]]), ['Open in Files', FolderInput, () => go({ page: 'files', rel })], null, ['Delete', Trash2, () => confirm({ trash: true, title: `Delete “${last(rel)}”?`, text: `The folder goes to the Recycle Bin with everything in it${n ? `, including ${n} ${n === 1 ? 'document' : 'documents'}` : ''}.`, ok: 'Move to Recycle Bin', onDone: () => run(async () => { if (route.doc?.startsWith(rel + '/')) go({ page: 'docs' }); await call('trash', [rel]); reload(); }) }), true]] }); };
+  const Row = (d, depth, where) => <li key={d.rel}><button {...lift(d.rel)} style={{ paddingLeft: 12 + depth * 18 }} aria-current={route.doc === d.rel} onClick={() => go({ page: 'docs', doc: d.rel })} onContextMenu={(e) => ctx(e, d)}><b>{docTitle(d.name)}</b><small>{ago(d.mtime)}{/\.html?$/i.test(d.name) ? '' : `, ${d.name.split('.').pop()}`}{where && inDocs(dirOf(d.rel)) ? `, in ${last(dirOf(d.rel))}` : ''}</small></button></li>;
+  const Level = (at, depth) => [
+    ...folders.filter((f) => dirOf(f) === at).map((f) => { const on = opened.has(f), n = list.filter((d) => d.rel.startsWith(f + '/')).length; return <li key={f}><button className={'folder' + (aim === f ? ' target' : '')} aria-expanded={on} style={{ paddingLeft: 12 + depth * 18 }} {...lift(f)} {...onto(f)} onClick={() => fold(f)} onContextMenu={(e) => folderMenu(e, f)}><ChevronRight size={13} /><Folder size={16} color="#ffc956" /><b>{last(f)}</b><small>{n}</small></button>{on && <ul>{Level(f, depth + 1)}{!n && !folders.some((x) => dirOf(x) === f) && <li className="none" style={{ paddingLeft: 30 + depth * 18 }}>Drag documents here</li>}</ul>}</li>; }),
+    ...list.filter((d) => (dirOf(d.rel) === at) || (depth === 0 && !inDocs(d.rel))).map((d) => Row(d, depth)),
+  ];
   const [over, drop] = useDrop((p) => run(async () => { const n = await call('import', p, 'Documents'); toast(`${n.length} added to Documents.`); reload(); }));
-  const ctx = (e, d) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', FileText, () => go({ page: 'docs', doc: d.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename document', label: 'Name', value: docTitle(d.name), onDone: (v) => run(async () => { const to = await call('rename', d.rel, v + d.name.slice(d.name.lastIndexOf('.'))); reload(); if (route.doc === d.rel) go({ page: 'docs', doc: to }); }) })], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', d.rel))], null, ['Delete', Trash2, () => confirm({ trash: true, title: `Delete “${docTitle(d.name)}”?`, text: 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { if (route.doc === d.rel) go({ page: 'docs' }); await call('trash', [d.rel]); reload(); }) }), true]] }); };
+  const ctx = (e, d) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', FileText, () => go({ page: 'docs', doc: d.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename document', label: 'Name', value: docTitle(d.name), onDone: (v) => run(async () => { const to = await call('rename', d.rel, v + d.name.slice(d.name.lastIndexOf('.'))); reload(); if (route.doc === d.rel) go({ page: 'docs', doc: to }); }) })], ...(folders.length ? [['Move to a folder', FolderInput, () => setMoving(d)]] : []), ...(inDocs(dirOf(d.rel)) ? [['Take out of this folder', CornerUpLeft, () => move(d.rel, dirOf(dirOf(d.rel)))]] : []), ['Show in Explorer', ExternalLink, () => run(() => call('reveal', d.rel))], bluetoothRow([d.rel], send), null, ['Delete', Trash2, () => confirm({ trash: true, title: `Delete “${docTitle(d.name)}”?`, text: 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { if (route.doc === d.rel) go({ page: 'docs' }); await call('trash', [d.rel]); reload(); }) }), true]] }); };
   return (
     <div className="docs">
-      {(state.settings.docList || !file) && <aside className={'doc-list' + (over ? ' dropping' : '')} {...drop}><header><h1>Documents</h1><Btn icon={FilePlus2} kind="primary" onClick={newDoc}>New</Btn></header>
+      {(state.settings.docList || !file) && <aside className={'doc-list' + (over ? ' dropping' : '')} {...drop}><header><h1>Documents</h1><span className="row"><Btn icon={FolderPlus} aria-label="New folder" title="New folder" onClick={() => mk()} /><Btn icon={FilePlus2} kind="primary" onClick={() => newDoc()}>New</Btn></span></header>
         <label className="search-bar small"><Search size={16} aria-hidden /><input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Filter documents" aria-label="Filter documents" /></label>
-        <ul>{list.map((d) => <li key={d.rel}><button aria-current={route.doc === d.rel} onClick={() => go({ page: 'docs', doc: d.rel })} onContextMenu={(e) => ctx(e, d)}><b>{docTitle(d.name)}</b><small>{ago(d.mtime)}{/\.html?$/i.test(d.name) ? '' : `, ${d.name.split('.').pop()}`}</small></button></li>)}</ul></aside>}
+        <ul className={aim === 'Documents' ? 'target' : ''} {...onto('Documents')}>{q ? list.map((d) => Row(d, 0, true)) : Level('Documents', 0)}</ul></aside>}
       {file ? <Editor key={file.rel + nonce} rel={file.rel} file={file.d} onRenamed={(to) => { renamed.current = to; go({ page: 'docs', doc: to }); reload(); }} />
         : <div className="page"><Empty icon={FileText} title={docs?.length ? 'Choose a document' : 'Nothing written yet'} actions={<Btn icon={FilePlus2} kind="primary" onClick={newDoc}>New document</Btn>}>Documents save on their own as you type, and export to Word, PDF or Markdown.</Empty></div>}
-      {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}
+      {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}{moving && <Modal title="Move to a folder" onClose={() => setMoving(null)} width={400}><ul className="send-list">{['Documents', ...folders].filter((f) => f !== dirOf(moving.rel)).map((f) => <li key={f} style={{ marginLeft: Math.max(0, f.split('/').length - 1) * 16 }}><Folder size={16} color="#ffc956" /><b>{last(f)}</b><Btn aria-label={`Move to ${last(f)}`} onClick={() => { setMoving(null); move(moving.rel, f); }}>Move</Btn></li>)}</ul></Modal>}
     </div>
   );
 }

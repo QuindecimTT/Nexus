@@ -27,6 +27,7 @@ import Settings from './Settings.jsx';
 import Sidebar from './Sidebar.jsx';
 import Freeze from './Freeze.jsx';
 import { SyncDialog } from './Sync.jsx';
+import { SendDialog } from './Send.jsx';
 
 const PAGES = { home: Home, apps: Apps, board: Apps, files: Files, pc: Computer, gallery: Gallery, docs: Docs, settings: Settings };
 
@@ -75,7 +76,7 @@ function Main() {
   const [editing, setEditing] = useState(null);
   const [tabForm, setTabForm] = useState(null);
   const [ask, setAsk] = useState(null);
-  const [syncing, setSyncing] = useState(null);
+  const [syncing, setSyncing] = useState(null), [sending, setSending] = useState(null);
   const [palette, setPalette] = useState(false);
   const [media, setMedia] = useState(null);
   const [arrive, setArrive] = useState(0);
@@ -117,7 +118,7 @@ function Main() {
 
   useEffect(() => { if (arrive) shell.current?.animate([{ opacity: 0, transform: 'translateX(-48px) scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' }); }, [arrive]);
 
-  const newDoc = useCallback(() => run(async () => go({ page: 'docs', doc: await call('newDoc', 'Untitled') })), []);
+  const newDoc = useCallback((where) => run(async () => go({ page: 'docs', doc: await call('newDoc', 'Untitled', undefined, undefined, typeof where === 'string' ? where : undefined) })), []);
   const launch = useCallback((a, fresh) => run(async () => { if ((await call('launch', a.id, fresh === true)) !== 'switched') toast(`Opening ${a.name}`); }), []);
   /** Open anything: library entries inside Nexus when it can show them, everything else in its own program. */
   const openEntry = useCallback((e) => run(async () => {
@@ -141,7 +142,7 @@ function Main() {
     if (rel !== null) return openEntry({ rel, name: h.name, kind: h.kind });
     await call('openExternalPath', h.path);
   }), []);
-  const ctx = useMemo(() => ({ state, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, syncFolder: setSyncing, openTab, confirm }), [state]);
+  const ctx = useMemo(() => ({ state, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, syncFolder: setSyncing, send: setSending, openTab, confirm }), [state]);
   if (!state) return null;
   setThumbs(state);
   const Page = PAGES[route.page];
@@ -157,6 +158,7 @@ function Main() {
       {editing && <AppEditor app={editing} onClose={() => setEditing(null)} />}
       {tabForm && <TabEditor tab={tabForm} onClose={() => setTabForm(null)} />}
       {syncing && <SyncDialog rel={syncing} onClose={() => setSyncing(null)} />}
+      {sending && <SendDialog rels={sending} onClose={() => setSending(null)} />}
       {ask && <Confirm {...ask} onClose={() => setAsk(null)} />}
       {toastMsg && <div className={'toast' + (toastMsg.bad ? ' bad' : '')} role="status">{toastMsg.text}</div>}
     </Ctx.Provider>

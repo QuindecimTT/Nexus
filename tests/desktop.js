@@ -3,7 +3,6 @@ const { _electron } = require('playwright-core'); const input = require('./input
 const fs = require('fs'), os = require('os'), path = require('path'); const { spawn } = require('child_process');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 (async () => {
-  try { require('child_process').execFileSync(process.execPath, ['tests/explorer.js'], { stdio: 'inherit', timeout: 100000 }); } catch (e) { console.log(e.message); }
   spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(1500); grab('0-desktop');
   const app = await _electron.launch({ executablePath: require('electron'), args: ['.'], env: { ...process.env, NEXUS_TEST_DIR: dir } });
   const win = async (v) => { for (let i = 0; i < 100; i++) { const w = app.windows().find((x) => x.url().includes('view=' + v)); if (w) return w; await sleep(100); } throw new Error('no ' + v); };
@@ -51,6 +50,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   const bar0 = await app.evaluate(() => global.nexusTest.win32.taskbar()); await call('settings', { hideTaskbar: true }); await sleep(900); ok('taskbar can slide away', (await app.evaluate(() => global.nexusTest.win32.taskbar())) & 1); await call('settings', { hideTaskbar: false }); await sleep(900); ok('and comes back as it was', (await app.evaluate(() => global.nexusTest.win32.taskbar())) === bar0);
   await call('dashboard'); await call('settings', { desktopMode: true }); await sleep(600); await call('openExternalPath', 'C:\\Windows\\System32\\notepad.exe'); await sleep(2500); grab('8-desktop'); const vis = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).map((w) => w.webContents.getURL().split('view=')[1]).sort().join()); ok('as the desktop, Nexus stays behind and the sidebar appears', vis === 'main,sidebar' && await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('view=main')); return !global.nexusTest.win32.inFront(w); }), vis);
   await require('./taskbar')({ app, p, win, call, ok });
+  await require('./explorer')({ app, p, call, ok });
   ok('the Recycle Bin can be counted', (await call('bin')) !== null, JSON.stringify(await call('bin')));
   process.kill(await app.evaluate(() => process.pid)); process.exit(bad ? 1 : 0);
 })().catch((e) => { console.error(e); process.exit(1); });

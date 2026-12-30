@@ -1,8 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Eye, EyeOff, RotateCcw, ChevronLeft, ChevronRight, ExternalLink, FolderMinus, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
+import { ArrowLeft, Bluetooth, Copy, Eye, EyeOff, RotateCcw, ChevronLeft, ChevronRight, ExternalLink, FolderMinus, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { bytes, call, full, isVeiled, nx, useLoad, useNexus } from './lib.jsx';
 import { Art, MoveMark, Still, isVideo } from './Moving.jsx';
 import { tabName } from './Tabs.jsx';
+import { AllFolders } from './AllFolders.jsx';
+import { clip } from './Files.jsx';
+import { useLasso } from './Lasso.jsx';
+import { bluetoothRow } from './Send.jsx';
 import { Ask, Btn, Empty, MenuAt, Seg, Switch, useDrop } from './ui.jsx';
 
 /** `quiet`: nothing plays until Play is pressed, not even what was opened. `auto`: everything plays, also when stepping through. */
@@ -43,12 +47,16 @@ export function Viewer({ items, start, numbered, quiet, auto, onClose }) {
 }
 
 export default function Gallery({ route }) {
-  const { state, go, run, toast, confirm } = useNexus();
+  const { state, go, run, toast, confirm, send } = useNexus();
   const inAlbum = route.album !== undefined;
   const [albums] = useLoad(() => call('albums'), [state.leftOut.join('|')]);
   const [album, reload] = useLoad(() => (inAlbum ? call('album', route.album) : Promise.resolve(null)), [route.album, state.settings.numbering]);
   const everything = !inAlbum && state.settings.pictures === 'all', [limit, setLimit] = useState(300);
-  const [all, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything, state.leftOut.join('|')]);
+  const [all, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything, state.leftOut.join('|'), state.notInAll.join('|')]);
+  const [sel, setSel] = useState(new Set()), page = useRef();
+  // A box can start anywhere here, also on a picture. A press without moving still opens it.
+  const [press] = useLasso(page, { sel, onSel: setSel, can: (e) => !e.target.closest('header, .viewer, .pick-bar, .more-row, .empty') });
+  useEffect(() => { setSel(new Set()); }, [route.album, everything]);
   const [open, setOpen] = useState(null);
   const [menu, setMenu] = useState(null);
   const [ask, setAsk] = useState(null);
@@ -63,27 +71,45 @@ export default function Gallery({ route }) {
   const pick = () => run(async () => { const p = await call('pickFiles', 'photos'); if (p.length) add(p); });
   const del = (x, isAlbum) => confirm({ title: `Delete “${x.name}”?`, trash: true, text: isAlbum ? `The whole folder goes to the Recycle Bin, with its ${x.count} images and anything else in it.` : 'You can restore it from the Recycle Bin.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', [x.rel]); toast('Moved to the Recycle Bin.'); reload(); again(); }) });
   /** Blur the thumbnail, or choose another one. The same for a picture and a folder. */
+  const veiledAlbum = inAlbum && isVeiled(route.album), clear = veiledAlbum && !state.blurInside.includes(route.album);
   const looks = (rel) => {
-    const parent = state.veiled.find((v) => rel.startsWith(v + '/')), on = state.veiled.includes(rel);
+    const parent = !clear && state.veiled.find((v) => rel.startsWith(v + '/')), on = state.veiled.includes(rel);
     return [
       ...(parent ? [] : [[on ? 'Show again' : 'Hide', on ? Eye : EyeOff, () => run(() => call('veil', rel, !on))]]),
       ['Choose thumbnail', ImagePlus, () => run(async () => { if (await call('setCover', rel)) toast('Thumbnail changed.'); })],
       ...(state.covers[rel] ? [['Use the default thumbnail', RotateCcw, () => run(() => call('setCover', rel, false))]] : []),
     ];
   };
+  const skip = (rel) => { const on = state.notInAll.includes(rel); return [on ? 'Show in All pictures again' : 'Leave out of All pictures', on ? Images : FolderMinus, () => run(async () => { await call('skipInAll', rel, !on); if (!on) toast('Left out of All pictures. It is still here, under Folders.'); })]; };
   const leave = (rel) => ['Leave this folder out of Pictures', FolderMinus, () => run(async () => { await call('leaveOut', rel, true); toast('Left out. Bring it back in Settings > Pictures.'); if (inAlbum) go({ page: 'gallery' }); })];
   const save = (p) => run(() => call('settings', p)), numbersOn = inAlbum ? !!album?.numbered : state.settings.numbering === 'always';
-  const tops = (numbers) => <span className="top-flips">{numbers && <label><span>Numbers</span><Switch label="Numbers" on={numbersOn} onChange={(v) => save({ numbering: v ? 'always' : 'never' })} /></label>}<label title="Off: GIFs and videos stand still until you click them"><span>Play GIFs and videos</span><Switch label="Play GIFs and videos" on={state.settings.animate} onChange={(v) => save({ animate: v })} /></label></span>;
+  const tops = (numbers) => <span className="top-flips">{veiledAlbum && <label title="The folder itself stays blurred"><span>Blur pictures</span><Switch label="Blur pictures" on={!clear} onChange={(v) => run(() => call('blurInside', route.album, v))} /></label>}{numbers && <label><span>Numbers</span><Switch label="Numbers" on={numbersOn} onChange={(v) => save({ numbering: v ? 'always' : 'never' })} /></label>}<label title="Off: GIFs and videos stand still until you click them"><span>Play GIFs and videos</span><Switch label="Play GIFs and videos" on={state.settings.animate} onChange={(v) => save({ animate: v })} /></label></span>;
   const count = (n, videos) => `${n} ${videos ? (n === 1 ? 'item' : 'items') : n === 1 ? 'image' : 'images'}`;
   const addBtn = <Btn icon={ImagePlus} kind="primary" onClick={pick}>Add photos or .zip</Btn>;
   const progress = prog && <div className="progress" role="status">Unpacking {prog.name}<i><b style={{ width: `${prog.n / prog.of * 100}%` }} /></i>{prog.n} of {prog.of}</div>;
 
+  const shown = inAlbum ? album?.images || [] : everything ? (all?.length ? all.slice(0, limit) : []) : albums?.length ? albums : [], chosen = shown.filter((x) => x.rel && sel.has(x.rel)).map((x) => x.rel);
+  const toggle = (rel) => setSel((s) => { const n = new Set(s); n.has(rel) ? n.delete(rel) : n.add(rel); return n; });
+  /** While things are selected, a click adds or takes away one more. */
+  const tap = (e, rel, open) => (rel && (e.ctrlKey || e.shiftKey || chosen.length) ? toggle(rel) : open());
+  const some = (n) => `${n} ${inAlbum || everything ? (n === 1 ? 'item' : 'items') : n === 1 ? 'folder' : 'folders'}`, allOff = chosen.every((r) => state.veiled.includes(r));
+  const many = {
+    copy: () => { clip.cut = false; clip.rels = chosen; toast(`${some(chosen.length)} copied. Paste in any folder in Files.`); },
+    hide: () => run(async () => { for (const r of chosen) await call('veil', r, !allOff); }),
+    trash: () => { if (chosen.includes('Pictures')) return toast('Pictures itself is one of the main folders. Take it out of the selection first.', true); confirm({ title: `Delete ${some(chosen.length)}?`, trash: true, text: inAlbum || everything ? 'You can restore them from the Recycle Bin.' : 'The whole folders go to the Recycle Bin, with everything in them.', ok: 'Move to Recycle Bin', onDone: () => run(async () => { await call('trash', chosen); setSel(new Set()); toast('Moved to the Recycle Bin.'); reload(); again(); }) }); },
+  };
+  const manyMenu = (e) => setMenu({ x: e.clientX, y: e.clientY, items: [['Copy', Copy, many.copy], bluetoothRow(chosen, send), [allOff ? 'Show again' : 'Hide', allOff ? Eye : EyeOff, many.hide], null, [`Delete ${some(chosen.length)}`, Trash2, many.trash, true]] });
+  const keys = (e) => {
+    if (open !== null || e.target.closest('input,select,dialog,.menu,.viewer')) return;
+    if (e.key === 'Escape' && chosen.length) { e.stopPropagation(); setSel(new Set()); } else if (e.key === 'Delete' && chosen.length) many.trash();
+    else if (e.ctrlKey && e.key.toLowerCase() === 'a' && shown.length) { e.preventDefault(); setSel(new Set(shown.map((x) => x.rel).filter(Boolean))); } else if (e.ctrlKey && e.key.toLowerCase() === 'c' && chosen.length) many.copy();
+  };
   const folderOf = (im) => im.rel.split('/').slice(0, -1).join('/');
-  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} className={isVeiled(im.rel) ? 'veiled' : ''} onClick={() => setOpen(i)} title={im.name} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })], ...(folderOf(im) === 'Pictures' || folderOf(im).startsWith('@') ? [] : [leave(folderOf(im))])] : []), null, ['Delete', Trash2, () => del(im), true]] }); }}><Art e={im} alt={im.name} play={state.settings.animate} /><MoveMark e={im} />{numbered && <span className="num">{im.n ?? i + 1}</span>}<em>{im.name}</em></button>)}</div>;
+  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} data-rel={im.rel} aria-pressed={chosen.length ? sel.has(im.rel) : undefined} className={(isVeiled(im) ? 'veiled' : '') + (sel.has(im.rel) ? ' picked' : '')} onClick={(e) => tap(e, im.rel, () => setOpen(i))} title={im.name} onContextMenu={(e) => { e.preventDefault(); if (chosen.length > 1 && sel.has(im.rel)) return manyMenu(e); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })]] : []), bluetoothRow([im.rel], send), null, ['Delete', Trash2, () => del(im), true]] }); }}><Art e={im} alt={im.name} play={state.settings.animate} /><MoveMark e={im} />{numbered && <span className="num">{im.n ?? i + 1}</span>}<em>{im.name}</em></button>)}</div>;
 
   let body;
   if (inAlbum) {
-    const imgs = album?.images || [];
+    const imgs = (album?.images || []).map((x) => (clear ? { ...x, clear: true } : x));
     body = <>
       <header className="page-head"><div><button className="link back" onClick={() => go({ page: 'gallery' })}><ArrowLeft size={15} />All albums</button><h1>{album?.name || ''}</h1><p>{count(imgs.length, imgs.some(isVideo))}{album?.numbered ? ', numbered in file name order' : ''}</p></div>
         <div className="row">{tops(true)}{imgs.length > 0 && <Btn icon={Play} onClick={() => setOpen(0)}>View from the start</Btn>}<Btn icon={FolderOpen} onClick={() => go({ page: String(route.album).startsWith('@') ? 'pc' : 'files', rel: route.album })}>Open in Files</Btn>{addBtn}</div></header>
@@ -93,12 +119,12 @@ export default function Gallery({ route }) {
     </>;
   } else {
     body = <>
-      <header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'gallery'))}</h1><p>{everything ? `All ${all?.length ?? ''} pictures and videos in your library, the newest first.` : 'Every folder in your library that has images in it shows up here.'}</p></div><div className="row">{tops(everything)}<Seg label="Show" value={everything ? 'all' : 'folders'} onChange={(v) => { setOpen(null); run(() => call('settings', { pictures: v })); }} options={[['folders', 'Folders'], ['all', 'All pictures']]} />{addBtn}</div></header>
+      <header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'gallery'))}</h1><p>{everything ? `All ${all?.length ?? ''} pictures and videos in your library, the newest first.` : 'Every folder in your library that has images in it shows up here.'}</p></div><div className="row">{tops(everything)}{everything && <AllFolders />}<Seg label="Show" value={everything ? 'all' : 'folders'} onChange={(v) => { setOpen(null); run(() => call('settings', { pictures: v })); }} options={[['folders', 'Folders'], ['all', 'All pictures']]} />{addBtn}</div></header>
       {everything && all?.length > 0 && <>{photos(all.slice(0, limit), numbersOn)}{all.length > limit && <div className="more-row"><Btn onClick={() => setLimit(limit + 300)}>Show more</Btn></div>}{open !== null && all[open] && <Viewer items={all} start={open} auto={state.settings.animate} onClose={() => setOpen(null)} />}</>}
-      {everything && all?.length ? null : albums?.length && !everything ? <div className="albums">{albums.map((a) => <button key={a.rel} onClick={() => go({ page: 'gallery', album: a.rel })} onContextMenu={(e) => { e.preventDefault(); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], ...looks(a.rel), ...(a.rel === 'Pictures' ? [] : [leave(a.rel)]), null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
+      {everything && all?.length ? null : albums?.length && !everything ? <div className="albums">{albums.map((a) => <button key={a.rel} data-rel={a.rel || undefined} aria-pressed={chosen.length ? sel.has(a.rel) : undefined} className={sel.has(a.rel) ? 'picked' : ''} onClick={(e) => tap(e, a.rel, () => go({ page: 'gallery', album: a.rel }))} onContextMenu={(e) => { e.preventDefault(); if (chosen.length > 1 && sel.has(a.rel)) return manyMenu(e); if (a.rel) setMenu({ x: e.clientX, y: e.clientY, items: [['Open in Files', FolderOpen, () => go({ page: 'files', rel: a.rel })], ['Rename', Pencil, () => setAsk({ title: 'Rename album', label: 'Album name', value: a.name, onDone: (v) => run(() => call('rename', a.rel, v)) })], ...looks(a.rel), ...(a.rel === 'Pictures' ? [] : [skip(a.rel), leave(a.rel)]), bluetoothRow([a.rel], send), null, ['Delete album', Trash2, () => del(a, true), true]] }); }}>
         <span className={'stack c' + (state.covers[a.rel] ? 1 : a.covers.length) + (isVeiled(a.rel) ? ' veiled' : '')}>{(state.covers[a.rel] ? [a] : a.covers).map((c) => <Art key={c.rel} e={c} play={state.settings.animate} />)}</span><b>{a.name}</b><small>{count(a.count, a.videos)}{a.parent ? ` in ${a.parent}` : ''}</small></button>)}</div>
         : (everything ? all : albums) && <Empty icon={Images} title="No pictures yet" actions={addBtn}>Drop images or a .zip here. A .zip is unpacked into its own album, and numbered images are put in the right order.</Empty>}
     </>;
   }
-  return <div className={'page gallery' + (over ? ' dropping' : '')} {...drop}>{body}{progress}{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}</div>;
+  return <div className={'page gallery' + (over ? ' dropping' : '')} tabIndex={-1} ref={page} onMouseDown={press} onKeyDown={keys} onClick={(e) => { if (chosen.length && !e.target.closest('button,header,.pick-bar,label')) setSel(new Set()); }} {...drop}>{body}{progress}{chosen.length > 0 && <div className="pick-bar" role="toolbar" aria-label="Selected pictures"><b>{chosen.length} selected</b><Btn icon={Copy} onClick={many.copy}>Copy</Btn><Btn icon={Bluetooth} onClick={() => send(chosen)}>Send via Bluetooth</Btn><Btn icon={allOff ? Eye : EyeOff} onClick={many.hide}>{allOff ? 'Show again' : 'Hide'}</Btn><Btn icon={Trash2} onClick={many.trash}>Delete</Btn><Btn icon={X} kind="ghost" aria-label="Clear the selection" title="Clear the selection (Esc)" onClick={() => setSel(new Set())} /></div>}{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}{ask && <Ask {...ask} onClose={() => setAsk(null)} />}</div>;
 }

@@ -18,7 +18,7 @@ const DEFAULTS = {
     searchFolders: null, // null = "not chosen yet", main.js fills in the usual folders
     searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',
     // files, gallery, documents
-    files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, foldersFirst: true, tree: true, docsIn: 'nexus', autoplay: false },
+    files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, folders: 'windows', dlSort: 'modified', dlDesc: true, dlGroup: 'date', tree: true, docsIn: 'nexus', autoplay: false },
     keepZips: true, pictures: 'folders', animate: false, tileSize: 190, numbering: 'auto', slideSeconds: 4,
     paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860, pageFill: true, docList: true, docType: 'html',
     // freeze
@@ -37,6 +37,8 @@ const DEFAULTS = {
   synced: [], // folders of this computer shown under This PC: { id, name, path }
   pins: [], // library paths, or @id/... for synced folders
   veiled: [], // pictures and folders of pictures whose thumbnails are blurred
+  blurInside: [], // blurred folders whose pictures are blurred as well once the folder is open
+  notInAll: [], // folders that stay out of All pictures, but are still under Folders
   leftOut: [], // folders that never show up in Pictures or on the home page
   covers: {}, // thumbnails somebody chose: library path to file name in icons
   recents: [], // { path, rel, name, kind, at }
@@ -51,6 +53,7 @@ function mergeSettings(saved = {}) {
   const out = structuredClone(DEFAULTS.settings);
   for (const [k, v] of Object.entries(saved)) {
     if (!(k in out) || v === undefined) continue;
+    if (k === 'files' && v.foldersFirst === false && !v.folders) out.files.folders = 'mixed'; // how it was called before 1.8
     if (out[k] && typeof out[k] === 'object' && !Array.isArray(out[k])) out[k] = { ...out[k], ...v };
     else out[k] = v;
   }

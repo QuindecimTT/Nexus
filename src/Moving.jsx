@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Film, Play } from 'lucide-react';
-import { full, hasCover, isVeiled, thumb } from './lib.jsx';
+import { KindIcon, full, hasCover, isVeiled, look, thumb } from './lib.jsx';
 
 const ext = (e) => e.rel.slice(e.rel.lastIndexOf('.') + 1).toLowerCase();
 export const isVideo = (e) => /^(mp4|webm|mkv|mov|avi|m4v)$/.test(ext(e));
@@ -26,7 +26,7 @@ export function Still({ src, max = 480, ...rest }) {
 }
 
 function VideoArt({ e, play }) {
-  const ref = useRef(), near = useNear(ref, true), [bad, setBad] = useState(0), able = playable(e) && !isVeiled(e.rel) && !hasCover(e.rel);
+  const ref = useRef(), near = useNear(ref, true), [bad, setBad] = useState(0), able = playable(e) && !isVeiled(e) && !hasCover(e.rel);
   if (play && able) return <video ref={ref} src={near ? full(e) : undefined} autoPlay muted loop playsInline tabIndex={-1} />;
   // Windows makes the still. Where it cannot, the video itself shows its first picture.
   if (!bad) return <img ref={ref} src={thumb(e)} alt="" loading="lazy" draggable={false} onError={() => setBad(1)} />;
@@ -34,11 +34,22 @@ function VideoArt({ e, play }) {
 }
 
 /** The thumbnail of a picture or video. Nothing in it moves unless `play` is on. */
-export function Art({ e, play, alt = '' }) {
+export function Art(p) { return <ArtOf key={p.e.rel + p.e.mtime} {...p} />; }
+function ArtOf({ e, play, alt = '' }) {
+  const [bad, setBad] = useState(false), fail = () => setBad(true); // damaged, or no picture at all
+  if (bad) return <span className="no-art"><KindIcon kind="image" size={30} /></span>;
   if (isVideo(e)) return <VideoArt key={e.rel + !!play} e={e} play={play} />;
-  const src = thumb(e), quiet = isVeiled(e.rel) || hasCover(e.rel);
-  if (mayMove(src)) return play && !quiet ? <img src={full(e)} alt={alt} loading="lazy" draggable={false} /> : <Still src={src} />;
-  return <img src={src} alt={alt} loading="lazy" draggable={false} />;
+  const src = thumb(e), quiet = isVeiled(e) || hasCover(e.rel);
+  if (mayMove(src)) return play && !quiet ? <img src={full(e)} alt={alt} loading="lazy" draggable={false} onError={fail} /> : <Still src={src} />;
+  return <img src={src} alt={alt} loading="lazy" draggable={false} onError={fail} />;
+}
+
+const WINDOWS = /win/i.test(navigator.platform);
+/** What Windows shows for a file or folder. Until that is there, and where there is none, the plain icon. */
+export function Look(p) { return WINDOWS ? <WindowsLook key={p.e.rel + p.e.mtime} {...p} /> : <KindIcon kind={p.e.kind} size={p.size} />; }
+function WindowsLook({ e, size }) {
+  const [is, set] = useState('');
+  return <>{is !== 'yes' && <KindIcon kind={e.kind} size={size} />}{is !== 'no' && <img className={'look' + (is ? ' on' : '')} src={look(e)} alt="" loading="lazy" draggable={false} onLoad={(x) => set(x.currentTarget.naturalWidth > 1 ? 'yes' : 'no')} onError={() => set('no')} />}</>;
 }
 
 /** What kind of moving thing this is, in the corner of its thumbnail. */

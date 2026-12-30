@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { bluetoothRow } from './Send.jsx';
 import { ArrowRight, ArrowUpRight, ChevronLeft, ChevronRight, FilePlus2, Images, PanelLeftClose, Pin, Plus, Shuffle, Snowflake, Trash2, Upload, X } from 'lucide-react';
 import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thumb, timeParts, useClock, useLoad, useNexus, isVeiled } from './lib.jsx';
 import { useAppMenu } from './Apps.jsx';
@@ -163,12 +164,12 @@ export function Spotlight() {
 }
 
 export function Recent({ card }) {
-  const { state, openEntry, newDoc, run, toast, go } = useNexus();
+  const { state, openEntry, newDoc, run, toast, go, send } = useNexus();
   const [tab, setTab] = useState('recent'), [menu, setMenu] = useState(null);
   const [pins] = useLoad(() => call('pinned'), [state.pins]);
   const list = (tab === 'recent' ? state.recents : pins || []).slice(0, 6);
   const drop = (r) => run(() => (tab === 'recent' ? call('forget', r.rel ?? r.path) : call('togglePin', r.rel))), words = tab === 'recent' ? 'Remove from this list' : 'Unpin';
-  const ctx = (e, r) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', ArrowUpRight, () => openEntry(r)], [words, X, () => drop(r)], ...(tab === 'recent' ? [null, ['Clear the list', Trash2, () => run(() => call('forget'))]] : [])] }); };
+  const ctx = (e, r) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Open', ArrowUpRight, () => openEntry(r)], [words, X, () => drop(r)], ...(r.rel ? [bluetoothRow([r.rel], send)] : []), ...(tab === 'recent' ? [null, ['Clear the list', Trash2, () => run(() => call('forget'))]] : [])] }); };
   const add = () => run(async () => { const p = await call('pickFiles'); if (p.length) { await call('import', p, 'Files'); toast(`${p.length} ${p.length === 1 ? 'file' : 'files'} added.`); go({ page: 'files', rel: 'Files' }); } });
   return (
     <section className={'recent' + (card ? ' card' : '')}>

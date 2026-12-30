@@ -47,6 +47,8 @@ async function network() {
   const read = (r) => { try { return JSON.parse(r.value); } catch { return null; } };
   return { ...online(), ...read(net), radios: (read(radios) || []).filter((r) => ['WiFi', 'Bluetooth'].includes(r.kind)) };
 }
+/** Whether there is Bluetooth, and whether it is on. Fails when Windows will not say. */
+async function bluetooth() { const r = JSON.parse(await ps(RADIO + `ConvertTo-Json -Compress @($radios|?{[string]$_.Kind -eq 'Bluetooth'}|%{[string]$_.State})`) || '[]'); return { has: r.length > 0, on: r.includes('On') }; }
 async function radio(kind, on) {
   if (!['WiFi', 'Bluetooth'].includes(kind)) throw new Error('Not allowed.');
   const r = await ps(RADIO + `$n=0; foreach($r in $radios){if([string]$r.Kind -eq '${kind}'){$s=Wait-For ($r.SetStateAsync('${on ? 'On' : 'Off'}')) ([Windows.Devices.Radios.RadioAccessStatus]); if([string]$s -eq 'Allowed'){$n++}}}; $n`);
@@ -75,4 +77,10 @@ async function panel(what) {
   if (what === 'tray' && (await ps(HIDDEN)) !== 'open') throw new Error('Windows has no hidden icons right now.');
 }
 
-module.exports = { sound, online, network, radio, brightness, setBrightness, panel, PANELS, stop: () => child?.kill() };
+/** The names of every font installed here. */
+async function fonts() {
+  const out = win32 ? await ps(`Add-Type -AssemblyName System.Drawing; (New-Object System.Drawing.Text.InstalledFontCollection).Families | % { $_.Name }`) : await new Promise((ok) => execFile('fc-list', [':', 'family'], (_e, o) => ok(String(o || '').replace(/,.*$/gm, ''))));
+  return [...new Set(out.split(/\r?\n/).map((f) => f.trim()).filter((f) => f && !/^[@.]|["'\\;{}<>]/.test(f)))].sort((a, b) => a.localeCompare(b));
+}
+
+module.exports = { fonts, sound, online, network, bluetooth, radio, brightness, setBrightness, panel, PANELS, stop: () => child?.kill() };
