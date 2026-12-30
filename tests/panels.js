@@ -1,16 +1,18 @@
 // Windows only: the panels, the Windows key, Alt+Tab, placing windows, the clipboard, what is playing and notifications. Called from desktop.js.
 const input = require('./input'), { grab } = require('./screen'); const { execFileSync, spawn } = require('child_process');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-module.exports = async ({ app, p, win, call, ok }) => {
+module.exports = async ({ dir, app, p, win, call, ok }) => {
   const step = async (name, fn) => { try { await fn(); } catch (e) { ok(name, false, String(e.stack).split('\n').slice(0, 4).join(' | ')); } };
   const T = (f, a) => app.evaluate(f, a), over = () => T(() => global.nexusTest.over()), until = async (f, ms = 6000) => { const t = Date.now(); for (;;) { const v = await f(); if (v || Date.now() - t > ms) return v; await sleep(100); } };
   await step('playing', async () => { const m = await call('playing'); ok('Windows answers what is playing', m === null || typeof m.title === 'string', JSON.stringify(m)); });
   await step('playing something', async () => {
     // A little song played by Nexus's own page, the way a browser would.
-    await p.evaluate(async () => { const c = new AudioContext(), o = c.createOscillator(), d = c.createMediaStreamDestination(), g = c.createGain(); g.gain.value = .01; o.connect(g).connect(d); o.start(); const rate = 8000, n = rate * 12, b = new DataView(new ArrayBuffer(44 + n)); const w = (at, s) => [...s].forEach((x, i) => b.setUint8(at + i, x.charCodeAt(0))); w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true); for (let i = 0; i < n; i++) b.setUint8(44 + i, 128 + 20 * Math.sin(i / 4)); const a = window.__a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))); a.loop = true; const cv = document.createElement('canvas'); cv.width = cv.height = 96; const x = cv.getContext('2d'); x.fillStyle = '#e0306a'; x.fillRect(0, 0, 96, 96); navigator.mediaSession.metadata = new MediaMetadata({ title: 'Night drive', artist: 'The Testers', album: 'Windows', artwork: [{ src: cv.toDataURL(), sizes: '96x96', type: 'image/png' }] }); await a.play().catch((e) => { window.__err = e.message; }); });
+const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); b.writeUInt32LE(36 + n, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate, 28); b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40); for (let i = 0; i < n; i++) b[44 + i] = 128 + 20 * Math.sin(i / 4);
+    require('fs').writeFileSync(require('path').join((await call('info')).library, 'Files', 'song.wav'), b);
+    await p.evaluate(async () => { const a = window.__a = new Audio('nexus://file/Files/song.wav'); a.loop = true; const cv = document.createElement('canvas'); cv.width = cv.height = 96; const x = cv.getContext('2d'); x.fillStyle = '#e0306a'; x.fillRect(0, 0, 96, 96); navigator.mediaSession.metadata = new MediaMetadata({ title: 'Night drive', artist: 'The Testers', album: 'Windows', artwork: [{ src: cv.toDataURL(), sizes: '96x96', type: 'image/png' }] }); await a.play().catch((e) => { window.__err = e.message; }); });
     const m = await until(async () => { const m = await call('playing').catch((e) => ({ error: e.message })); return m?.title === 'Night drive' && m.art ? m : null; }, 9000); const last = m || await call('playing').catch((e) => e.message);
     console.log(m ? 'ok  ' : 'info', 'a song is seen, with its cover', JSON.stringify(last), await p.evaluate(() => window.__err)); if (m) { await call('playDo', 'play'); ok('and can be paused', await until(() => p.evaluate(() => window.__a.paused))); }
-    await p.evaluate(() => { window.__a.pause(); window.__a.src = ''; });
+    await p.evaluate(() => { window.__a.pause(); window.__a.remove(); });
   });
   await step('notifications', async () => { const n = await call('notices', true); console.log('info notifications', JSON.stringify(n).slice(0, 600)); ok('Windows answers about notifications', !!n.may); });
   await step('clipboard', async () => {

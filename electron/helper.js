@@ -74,21 +74,23 @@ const SCRIPT = (dir) => `$ErrorActionPreference='Stop'; $ProgressPreference='Sil
 $m=Join-Path $env:SystemRoot 'System32\\WinMetadata'; $n=[Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory();
 Add-Type -AssemblyName System.Runtime.WindowsRuntime, System.Web.Extensions;
 $r=@('Media','UI','Foundation','Storage','ApplicationModel','Data','Globalization','Graphics','System') | % { Join-Path $m "Windows.$_.winmd" } | ? { Test-Path $_ };
-$r+=@('System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runtime.InteropServices.WindowsRuntime.dll','System.Threading.Tasks.dll','System.Web.Extensions.dll','System.Core.dll','System.IO.dll','System.ObjectModel.dll','System.Collections.dll') | % { $p=Join-Path $n $_; if(Test-Path $p){$p}else{$_ -replace '\\.dll$',''} };
+$r+=@('System.dll','System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runtime.InteropServices.WindowsRuntime.dll','System.Threading.Tasks.dll','System.Web.Extensions.dll','System.Core.dll','System.IO.dll','System.ObjectModel.dll','System.Collections.dll') | % { $p=Join-Path $n $_; if(Test-Path $p){$p} };
 $code=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:NEXUS_HELP));
-Add-Type -TypeDefinition $code -ReferencedAssemblies $r -IgnoreWarnings -WarningAction SilentlyContinue;
-[NxHelp]::Run('${dir.replace(/'/g, "''")}')`;
+$o=New-Object CodeDom.Compiler.CompilerParameters; $o.GenerateInMemory=$true; $o.ReferencedAssemblies.AddRange([string[]]$r);
+$x=(New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($o,$code);
+if($x.Errors.HasErrors){ throw (($x.Errors | ? { -not $_.IsWarning } | select -First 6 | % { "line $($_.Line): $($_.ErrorText)" }) -join ' / ') };
+[void]$x.CompiledAssembly.GetType('NxHelp').GetMethod('Run').Invoke($null,[object[]]@('${dir.replace(/'/g, "''")}'))`;
 
-let child = null, asked = new Map(), next = 0, falls = 0, rest, folder = '', why = '';
+let child = null, asked = new Map(), next = 0, falls = 0, rest, folder = '';
 function start() {
   if (child) return child;
-  if (falls >= 3) throw new Error(why || 'Windows does not offer this here.');
+  if (falls >= 3) throw new Error('Windows does not offer this here.');
   const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT(folder), 'utf16le').toString('base64')],
     { windowsHide: true, env: { ...process.env, NEXUS_HELP: Buffer.from(CODE).toString('base64') }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', err = ''; c.stdin.on('error', () => {});
   c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l === 'ready') { falls = 0; continue; } try { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); } catch {} } });
   c.stderr.on('data', (d) => { if (err.length < 6000) err += d; });
-  const over = () => { if (child !== c) return; child = null; falls++; why = /<S S="Error">([^<]+)/.exec(err)?.[1]?.replace(/_x000D__x000A_/g, ' ').trim() || why; if (err) console.error('helper:', err.replace(/<[^>]+>|_x000D__x000A_/g, ' ').slice(0, 900)); for (const [k, f] of [...asked]) { asked.delete(k); f({ error: 'Windows did not answer.' }); } };
+  const over = () => { if (child !== c) return; child = null; falls++; if (err) console.error('helper:', err.replace(/<[^>]+>|_x000D__x000A_/g, ' ').slice(0, 900)); for (const [k, f] of [...asked]) { asked.delete(k); f({ error: 'Windows did not answer.' }); } };
   c.on('error', over); c.on('exit', over);
   return c;
 }

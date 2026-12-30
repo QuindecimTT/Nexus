@@ -101,7 +101,7 @@ function Wall({ s, still }) {
   const ref = useRef(), src = `nexus://icon/${s.wallpaper}`, film = /\.(mp4|webm|m4v)$/i.test(s.wallpaper);
   useEffect(() => {
     if (still || !s.depth) { ref.current.style.transform = ''; return; }
-    let raf, x = 0, y = 0; const go = () => { raf = requestAnimationFrame(go); if (stage.covered) return; const dx = -mouse.x - x, dy = -mouse.y - y; if (Math.abs(dx) + Math.abs(dy) < .0008) return; x += dx * .06; y += dy * .06; ref.current.style.transform = `translate3d(${(x * 3.4).toFixed(3)}%, ${(y * 3.4).toFixed(3)}%, 0)`; };
+    let raf, x = 0, y = 0; const go = () => { raf = requestAnimationFrame(go); if (stage.covered) return; const dx = -mouse.x - x, dy = -mouse.y - y; if (Math.abs(dx) + Math.abs(dy) < .0008) return; x += dx * .06; y += dy * .06; if (ref.current) ref.current.style.transform = `translate3d(${(x * 3.4).toFixed(3)}%, ${(y * 3.4).toFixed(3)}%, 0)`; };
     go(); return () => cancelAnimationFrame(raf);
   }, [still, s.depth, s.wallpaper]);
   useEffect(() => { const v = ref.current.querySelector('video'); if (!v) return; const f = () => { if (stage.covered || document.hidden || still) v.pause(); else v.play().catch(() => {}); }; f(); addEventListener('nexus-covered', f); document.addEventListener('visibilitychange', f); return () => { removeEventListener('nexus-covered', f); document.removeEventListener('visibilitychange', f); }; }, [src, still]);

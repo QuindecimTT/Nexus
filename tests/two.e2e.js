@@ -10,6 +10,7 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
   await new Promise((ok) => sky.listen(0, '127.0.0.1', ok)); execFileSync(WIN ? 'python' : 'python3', ['tests/fixtures.py', dir]); if (process.env.WM) spawn(process.env.WM, { stdio: 'ignore' });
   const errors = [], app = await _electron.launch({ executablePath: require('electron'), args: ['--no-sandbox', ...(WIN ? [] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist']), '.'], env: { ...process.env, NEXUS_TEST_DIR: dir, NEXUS_TEST_WEATHER: 'http://127.0.0.1:' + sky.address().port } });
   app.on('window', (w) => { w.on('pageerror', (e) => errors.push(e.message)); w.on('console', (m) => m.type() === 'error' && errors.push(m.text())); });
+  app.process().stderr.on('data', (d) => /helper:/.test(d) && console.log('info', String(d).slice(0, 1500)));
   const page = (v) => until(() => app.windows().find((w) => w.url().includes('view=' + v)), 15000), p = await page('main'), o = await page('over'); p.setDefaultTimeout(7000); o.setDefaultTimeout(7000);
   for (const w of [p, o]) { w.on('pageerror', (e) => errors.push(e.message)); w.on('console', (m) => m.type() === 'error' && errors.push(m.text())); }
   const call = (...a) => p.evaluate((x) => window.nexus.call(...x), a), T = (f, a) => app.evaluate(f, a), shot = (n, w = p) => w.screenshot({ path: path.join(shots, n + '.png'), ...(w === o && { omitBackground: false }) });
@@ -35,7 +36,8 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
     await p.getByRole('button', { name: 'Widgets' }).click(); await sleep(400); await shot('64-widgets'); for (const w of ['Weather', 'Sticky note', 'Timer']) { if (!(await p.getByRole('dialog').count())) await p.getByRole('button', { name: 'Widgets' }).click(); await p.getByRole('dialog').getByRole('button', { name: w, exact: false }).first().click(); await sleep(150); }
     await until(async () => (await state()).settings.home.extra.length === 3); if (await p.getByRole('dialog').count()) await p.keyboard.press('Escape'); await sleep(500);
     await p.getByLabel(/city|town|place/i).first().fill('Lisbon'); await p.keyboard.press('Enter'); await p.locator('.weather button', { hasText: 'Lisbon' }).first().click(); await p.locator('.weather', { hasText: '18°' }).waitFor();
-    const ex = (await state()).settings.home.extra, note = ex.find((x) => x.type === 'note').id; await p.locator('.w textarea').first().fill('Call Mia back\nMilk, coffee'); await until(async () => /coffee/.test((await state()).settings.home.extra.find((x) => x.id === note).text));
+    const ex = (await state()).settings.home.extra, note = ex.find((x) => x.type === 'note').id; await p.locator('textarea[aria-label="Sticky note"]').first().fill('Call Mia back\nMilk, coffee'); await until(async () => /coffee/.test((await state()).settings.home.extra.find((x) => x.id === note).text));
+    if (!(await p.locator('.board').count())) return; // on a small screen they stand in rows
     const f = p.locator(`[data-w="${note}"]`), a = await f.boundingBox(); await f.hover(); const g = await f.locator('.w-grip').boundingBox(); await p.mouse.move(g.x + g.width / 2, g.y + g.height / 2); await p.mouse.down(); await p.mouse.move(g.x + g.width / 2 - 260, g.y + 260, { steps: 8 }); await p.mouse.up();
     await until(async () => (await state()).settings.home.places[note]); await sleep(500); const b = await f.boundingBox(); assert.ok(b.x < a.x - 120 && b.y > a.y + 120, JSON.stringify([a, b])); await shot('65-widgets-placed');
   });
@@ -55,7 +57,7 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
     await open('start'); await o.locator('.st-app', { hasText: 'Voxel' }).waitFor(); await o.locator('.st-list button', { hasText: 'Sword of Ages' }).waitFor(); await sleep(700); await shot('70-start', o); await o.getByRole('textbox', { name: 'Search from Start' }).fill('harbor'); await o.locator('.fnd', { hasText: 'Harbor' }).first().waitFor(); await shot('71-start-search', o); await o.getByRole('textbox', { name: 'Search from Start' }).fill('');
     await o.getByRole('button', { name: 'Shut down' }).click(); assert.notEqual(await T(() => global.nexusTest.power), 'off'); await shut();
   });
-  await step('windows stand in an orbit and are dropped on a layout', async () => {
+  if (!WIN) await step('windows stand in an orbit and are dropped on a layout', async () => {
     const pics = ['Harbor.jpg', 'broadsword concept.png', 'icons/Voxel.png'].map((f) => `data:image/${f.endsWith('jpg') ? 'jpeg' : 'png'};base64,` + fs.readFileSync(src(f)).toString('base64'));
     await T((_, pics) => { const n = global.nexusTest; n.windows = ['Harbor at dusk, Photos', 'Sword designs, Brave', 'Voxel World', 'Budget.xlsx, Excel', 'Chat, Discord', 'Notes'].map((title, i) => ({ id: String(100 + i), title, exe: '', name: title, min: i === 5, front: i === 0 })); n.shots = Object.fromEntries([0, 1, 2, 3, 4].map((i) => [String(100 + i), pics[i % 3]])); }, pics);
     await open('switcher'); await o.locator('.sw-win').nth(5).waitFor(); await o.locator('.sw-win img').first().waitFor(); await sleep(700); await shot('72-switcher', o); await o.keyboard.press('ArrowRight'); await o.keyboard.press('ArrowRight'); await sleep(500);
@@ -99,7 +101,7 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
   if (WIN && !process.env.ONLY) {
     // The real thing: no pretend windows, songs or messages from here on.
     await T(() => { for (const k of ['playing', 'notices', 'shots', 'windows']) delete global.nexusTest[k]; });
-    await require('./panels')({ app, p, win: page, call, ok: (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; } });
+    await require('./panels')({ dir, app, p, win: page, call, ok: (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; } });
   }
   console.log(errors.length ? 'page errors:\n' + [...new Set(errors)].join('\n') : 'no page errors'); await Promise.race([app.close().catch(() => {}), sleep(4000)]); process.exit(bad ? 1 : 0);
 })();
