@@ -227,3 +227,13 @@ test('the folder order chosen before 1.8 is kept', () => {
   assert.equal(mergeSettings({ files: { foldersFirst: false } }).files.folders, 'mixed'); assert.equal(mergeSettings({ files: { foldersFirst: true } }).files.folders, 'windows');
   assert.equal(mergeSettings({ files: { foldersFirst: false, folders: 'first' } }).files.folders, 'first');
 });
+
+test('the launcher calculates, converts and reads timers', async () => {
+  const { answer, timerOf } = await import('../src/calc.js');
+  const v = (q) => answer(q)?.value; assert.equal(v('18% of 240'), '43.2'); assert.equal(v('(2+3)*4^2'), '80'); assert.equal(v('6 ft in cm'), '182.88'); assert.equal(v('2026'), undefined); assert.equal(v('process.exit()'), undefined); assert.equal(v('1/0'), undefined);
+  assert.deepEqual(timerOf('timer 10 min tea'), { len: 600, label: 'tea' }); assert.equal(timerOf('tea'), null);
+});
+
+test('spaces begin with how Nexus looks now', () => {
+  const s = new Store(path.join(tmp(), 'x.json')); assert.equal(s.data.spaces.length, 4); assert.equal(s.data.spaces[0].id, s.data.space); assert.equal(s.data.spaces[1].look.scene !== s.data.settings.scene, true);
+});

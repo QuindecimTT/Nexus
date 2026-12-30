@@ -1,7 +1,7 @@
 // The ends of the taskbar, on the home page: Start and task view on the left; hidden icons, network, sound, battery, notifications and Show desktop on the right.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Airplay, AppWindow, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bell, Bluetooth, Cable, Camera, ChevronUp, ClipboardList, Ellipsis, Grid2x2, Layers, MicOff, Mic, Monitor, MonitorCog, MonitorSpeaker, Moon, Plane, Play, RefreshCw, Settings2, SlidersHorizontal, SunMedium, Usb, Volume1, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
+import { Airplay, AppWindow, BatteryCharging, BatteryFull, BatteryLow, BatteryMedium, Bell, Bluetooth, Cable, Camera, ChevronUp, ClipboardList, Ellipsis, Grid2x2, Layers, MicOff, Mic, Monitor, MonitorCog, MonitorSpeaker, Moon, Plane, Play, RefreshCw, Search, Settings2, SlidersHorizontal, SunMedium, Usb, Volume1, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react';
 import { call, iconUrl, nx, useNexus } from './lib.jsx';
 import { MenuAt, Pick, Slider, Switch } from './ui.jsx';
 
@@ -84,15 +84,16 @@ function Power({ battery }) {
 }
 const Cell = ({ b, size = 18 }) => { const I = b.plugged ? BatteryCharging : b.level > .7 ? BatteryFull : b.level > .25 ? BatteryMedium : BatteryLow; return <I size={size} strokeWidth={1.8} />; };
 
-const MORE = [['quick', SlidersHorizontal, 'Windows quick settings'], ['search', AppWindow, 'Windows search'], ['run', Play, 'Run a command'], null, ['clipboard', ClipboardList, 'Clipboard history'], ['snip', Camera, 'Take a screenshot'], null, ['project', MonitorCog, 'Second screen'], ['cast', Airplay, 'Cast to a screen'], ['display', Monitor, 'Display settings'], ['nightlight', Moon, 'Night light'], ['eject', Usb, 'Remove a USB drive safely'], ['updates', RefreshCw, 'Windows updates']];
+const MORE = [['quick', SlidersHorizontal, 'Windows quick settings'], ['search', AppWindow, 'Windows search'], ['run', Play, 'Run a command'], null, ['clips', ClipboardList, 'Clipboard'], ['snip', Camera, 'Take a screenshot'], null, ['project', MonitorCog, 'Second screen'], ['cast', Airplay, 'Cast to a screen'], ['display', Monitor, 'Display settings'], ['nightlight', Moon, 'Night light'], ['eject', Usb, 'Remove a USB drive safely'], ['updates', RefreshCw, 'Windows updates']];
 
 export function TrayStart() {
-  const { run } = useNexus(), press = (k) => () => run(() => call('panel', k));
-  return <div className="tray start"><button aria-label="Start" title="Windows Start menu" onClick={press('start')}><Grid2x2 size={18} strokeWidth={1.8} /></button><button aria-label="Task view" title="Task view: all windows and desktops" onClick={press('taskview')}><Layers size={18} strokeWidth={1.8} /></button></div>;
+  const { run } = useNexus(), [menu, setMenu] = useState(null), press = (k) => () => run(() => call('panel', k)), over = (m) => () => run(() => call('over', m));
+  const theirs = (items) => (e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items }); };
+  return <div className="tray start"><button aria-label="Start" title="All your programs. Right-click for the Windows Start menu" onClick={over('start')} onContextMenu={theirs([['Windows Start menu', Grid2x2, press('start')], ['Windows search', AppWindow, press('search')], ['Run a command', Play, press('run')]])}><Grid2x2 size={18} strokeWidth={1.8} /></button><button aria-label="Switch windows" title="Every open window. Right-click for the task view of Windows" onClick={over('switcher')} onContextMenu={theirs([['Task view of Windows', Layers, press('taskview')]])}><Layers size={18} strokeWidth={1.8} /></button><button aria-label="Launcher" title="Open, find, calculate, or do anything" onClick={over('launcher')}><Search size={18} strokeWidth={1.8} /></button>{menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}</div>;
 }
 
 export function Tray({ again }) {
-  const { run, toast } = useNexus(), [now, setNow] = useState(null), [snd, setSnd] = useState(null), [at, setAt] = useState(null), [menu, setMenu] = useState(null);
+  const { run, toast, state } = useNexus(), own = state.settings.ownNotices, [now, setNow] = useState(null), [snd, setSnd] = useState(null), [at, setAt] = useState(null), [menu, setMenu] = useState(null);
   useEffect(() => {
     let t; const look = () => { if (!document.hidden) call('tray').then(setNow, () => {}); }, hear = () => { if (!document.hidden) call('sound').then(setSnd, () => {}); };
     look(); hear(); t = setInterval(look, 10000); addEventListener('focus', hear); const off = nx.on('shown', hear); return () => { clearInterval(t); removeEventListener('focus', hear); off(); };
@@ -107,11 +108,11 @@ export function Tray({ again }) {
       <button aria-label="Network and Bluetooth" title={!net ? 'Network' : net.on ? (net.wifi ? 'Connected over Wi-Fi' : 'Connected by cable') : 'Not connected'} {...has('net')}>{!net || net.on ? (net && !net.wifi ? <Cable size={18} strokeWidth={1.8} /> : <Wifi size={18} strokeWidth={1.8} />) : <WifiOff size={18} strokeWidth={1.8} />}</button>
       <button aria-label="Sound" title={snd?.out ? `Volume ${snd.out.mute ? 'off' : whole(snd.out.vol)}. Scroll to change it` : 'Sound'} onWheel={louder} {...has('sound')}><Loud vol={snd?.out?.vol ?? 1} mute={snd?.out?.mute} /></button>
       {battery && <button className="wide" aria-label="Battery" title={battery.plugged ? 'Plugged in' : 'On battery'} {...has('power')}><Cell b={battery} />{whole(battery.level)}</button>}
-      <button aria-label="Notifications" title="Notifications and calendar of Windows" onClick={press('notifications')}><Bell size={17} strokeWidth={1.8} /></button>
+      <button aria-label="Notifications" title="Notifications and calendar" onClick={own ? () => { setAt(null); run(() => call('over', 'notices')); } : press('notifications')} onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Notifications of Windows', Bell, press('notifications')]] }); }}><Bell size={17} strokeWidth={1.8} /></button>
       <button aria-label="More Windows buttons" title="More" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(null); setMenu({ x: r.right - 250, y: r.top - 10 }); }}><Ellipsis size={18} /></button>
       <button className="show-desk" aria-label="Show desktop" title="Minimize every window. Click again to bring them back" onClick={() => run(async () => { setAt(null); const r = await call('showDesktop'); if (r === 'none') toast('Every window is already out of the way.'); again?.(); })}><Monitor size={17} strokeWidth={1.8} /></button>
       {at && <Panel from={at.el} label={{ net: 'Network and Bluetooth', sound: 'Sound', power: 'Battery' }[at.name]} onClose={() => setAt(null)}>{at.name === 'net' ? <Network /> : at.name === 'sound' ? <Sound onChange={setSnd} /> : <Power battery={battery} />}</Panel>}
-      {menu && <MenuAt {...menu} items={MORE.map((m) => m && [m[2], m[1], press(m[0])])} onClose={() => setMenu(null)} />}
+      {menu && <MenuAt {...menu} items={menu.items || MORE.map((m) => m && [m[2], m[1], m[0] === 'clips' ? () => run(() => call('over', 'clips')) : press(m[0])])} onClose={() => setMenu(null)} />}
     </div>
   );
 }

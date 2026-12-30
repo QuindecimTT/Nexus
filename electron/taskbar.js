@@ -31,7 +31,7 @@ function Wait-For($op,$type){$t=$as.MakeGenericMethod($type).Invoke($null,@($op)
 $null=[Windows.Devices.Radios.Radio,Windows.System.Devices,ContentType=WindowsRuntime];
 $null=Wait-For ([Windows.Devices.Radios.Radio]::RequestAccessAsync()) ([Windows.Devices.Radios.RadioAccessStatus]);
 $radios=Wait-For ([Windows.Devices.Radios.Radio]::GetRadiosAsync()) ([System.Collections.Generic.IReadOnlyList[Windows.Devices.Radios.Radio]]);`;
-const ps = (script) => new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', (START + script).replace(/\s*\n/g, ' ')], { windowsHide: true, timeout: 15000 }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split('\n')[0].slice(0, 200))) : ok(String(out).trim()))));
+const ps = (script, env) => new Promise((ok, no) => execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', (START + script).replace(/\s*\n/g, ' ')], { windowsHide: true, timeout: 15000, env: { ...process.env, ...env } }, (e, out, err) => (e ? no(new Error(String(err || e.message).trim().split('\n')[0].slice(0, 200))) : ok(String(out).trim()))));
 
 /** A quick look without asking Windows for anything slow: is there a connection, and by cable or through the air? */
 function online() {
@@ -60,7 +60,7 @@ const setBrightness = (v) => ps(`Get-CimInstance -Namespace root/WMI -ClassName 
 // ───────────────────────── Windows's own panels: a shortcut Windows listens to, or an address it opens
 const WIN = 0x5b, SHIFT = 0x10;
 const PANELS = {
-  start: [WIN], quick: [WIN, 0x41], notifications: [WIN, 0x4e], taskview: [WIN, 0x09], search: [WIN, 0x53], clipboard: [WIN, 0x56], snip: [WIN, SHIFT, 0x53], cast: [WIN, 0x4b], project: [WIN, 0x50], run: [WIN, 0x52], widgets: [WIN, 0x57], powermenu: [WIN, 0x58], tray: [WIN, 0x42],
+  start: [0x11, 0x1b], quick: [WIN, 0x41], notifications: [WIN, 0x4e], taskview: [WIN, 0x09], search: [WIN, 0x53], clipboard: [WIN, 0x56], snip: [WIN, SHIFT, 0x53], cast: [WIN, 0x4b], project: [WIN, 0x50], run: [WIN, 0x52], widgets: [WIN, 0x57], powermenu: [WIN, 0x58], tray: [WIN, 0x42],
   networks: 'ms-availablenetworks:', wifi: 'ms-settings:network-wifi', network: 'ms-settings:network-status', bluetooth: 'ms-settings:bluetooth', sound: 'ms-settings:sound', mixer: 'ms-settings:apps-volume', battery: 'ms-settings:powersleep', display: 'ms-settings:display', nightlight: 'ms-settings:nightlight', airplane: 'ms-settings:network-airplanemode', focus: 'ms-settings:quiethours', clock: 'ms-settings:dateandtime', updates: 'ms-settings:windowsupdate',
   eject: () => spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'rundll32.exe'), ['shell32.dll,Control_RunDLL', 'hotplug.dll'], { detached: true, stdio: 'ignore' }).unref(),
 };
@@ -83,4 +83,4 @@ async function fonts() {
   return [...new Set(out.split(/\r?\n/).map((f) => f.trim()).filter((f) => f && !/^[@.]|["'\\;{}<>]/.test(f)))].sort((a, b) => a.localeCompare(b));
 }
 
-module.exports = { fonts, sound, online, network, bluetooth, radio, brightness, setBrightness, panel, PANELS, stop: () => child?.kill() };
+module.exports = { ps, fonts, sound, online, network, bluetooth, radio, brightness, setBrightness, panel, PANELS, stop: () => child?.kill() };

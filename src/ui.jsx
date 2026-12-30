@@ -16,13 +16,13 @@ export function Modal({ title, onClose, children, width = 480 }) {
   const ref = useRef();
   useReturnFocus();
   useEffect(() => { const d = ref.current; if (!d.open) d.showModal(); }, []);
-  return (
+  return createPortal(
     <dialog ref={ref} className="modal" style={{ width }} onCancel={(e) => { e.preventDefault(); onClose(); }} onMouseDown={(e) => e.target === ref.current && onClose()}>
       <div className="modal-in">
         <header><h2>{title}</h2><Btn icon={X} kind="ghost" aria-label="Close" onClick={onClose} /></header>
         {children}
       </div>
-    </dialog>
+    </dialog>, document.body
   );
 }
 

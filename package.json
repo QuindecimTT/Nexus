@@ -1,7 +1,7 @@
 {
   "name": "nexus-dashboard",
   "productName": "Nexus",
-  "version": "1.8.0",
+  "version": "2.0.0",
   "description": "A personal dashboard for programs, files, photos and documents.",
   "author": "QuindecimTT",
   "private": true,
@@ -10,7 +10,7 @@
     "build": "vite build",
     "start": "vite build && electron .",
     "test": "node --test tests/unit.test.js",
-    "test:app": "vite build && node tests/app.e2e.js",
+    "test:app": "vite build && node tests/two.e2e.js shots && node tests/app.e2e.js",
     "dist": "vite build && electron-builder --win --x64 --publish never && node build/installer.js"
   },
   "dependencies": {

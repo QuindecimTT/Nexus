@@ -43,6 +43,12 @@ if (process.platform === 'win32') {
     koffi.struct('NX_BAR', { size: 'uint32', hwnd: 'intptr', msg: 'uint32', edge: 'uint32', l: 'int32', t: 'int32', r: 'int32', b: 'int32', param: 'intptr' });
     const BarMessage = koffi.load('shell32.dll').func('uintptr __stdcall SHAppBarMessage(uint32 msg, _Inout_ NX_BAR *data)');
     const BinInfo = koffi.load('shell32.dll').func('int32 __stdcall SHQueryRecycleBinW(void *root, void *info)'), BinEmpty = koffi.load('shell32.dll').func('int32 __stdcall SHEmptyRecycleBinW(intptr h, void *root, uint32 flags)');
+    koffi.struct('NX_RECT', { l: 'int32', t: 'int32', r: 'int32', b: 'int32' });
+    const Rect = user32.func('bool __stdcall GetWindowRect(intptr h, _Out_ NX_RECT *r)'), Zoomed = user32.func('bool __stdcall IsZoomed(intptr h)'), Alive = user32.func('bool __stdcall IsWindow(intptr h)');
+    const ClipCount = user32.func('uint32 __stdcall GetClipboardSequenceNumber()'), HasFormat = user32.func('bool __stdcall IsClipboardFormatAvailable(uint32 f)'), FormatOf = user32.func('uint32 __stdcall RegisterClipboardFormatW(str16 name)');
+    const OpenClip = user32.func('bool __stdcall OpenClipboard(intptr h)'), CloseClip = user32.func('bool __stdcall CloseClipboard()'), GetClip = user32.func('intptr __stdcall GetClipboardData(uint32 f)'), DragFile = koffi.load('shell32.dll').func('uint32 __stdcall DragQueryFileW(intptr h, uint32 i, void *buf, uint32 n)');
+    const Lock = kernel32.func('void * __stdcall GlobalLock(intptr h)'), Unlock = kernel32.func('bool __stdcall GlobalUnlock(intptr h)');
+    const SECRET = ['ExcludeClipboardContentFromMonitorProcessing', 'Clipboard Viewer Ignore'].map((n) => FormatOf(n)), KEEP = FormatOf('CanIncludeInClipboardHistory');
     const wide = (fn) => { const b = Buffer.alloc(2048), n = fn(b, 1023); return b.toString('utf16le', 0, n * 2); };
     const exes = new Map();
     const exeOf = (pid) => {
@@ -99,6 +105,38 @@ if (process.platform === 'win32') {
       chord(keys) { const ext = (k) => (k === 0x5b ? 1 : 0); for (const k of keys) Press(k, 0, ext(k), 0n); for (const k of [...keys].reverse()) Press(k, 0, ext(k) | 2, 0n); },
       /** null without a battery. */
       battery() { const b = Buffer.alloc(12); if (!PowerNow(b) || b[1] & 128 || b[2] > 100) return null; const left = b.readUInt32LE(4); return { level: b[2] / 100, plugged: b[0] === 1, minutes: left < 0xffffffff ? Math.round(left / 60) : null }; },
+      mouseDown: () => Key(1) < 0 || Key(2) < 0,
+      frontId() { return String(Front()); },
+      focus(id) { const h = BigInt(id); if (Alive(h)) front(h); },
+      /** Whether the window in use covers a whole screen by itself, such as a game or a video. */
+      fullScreen() {
+        const h = BigInt(Front()), r = {}, four = Buffer.alloc(4); if (!h || SHELL.has(wide((b, n) => Class(h, b, n)))) return null; Pid(h, four); if (four.readUInt32LE() === process.pid) return null;
+        return Rect(h, r) ? { ...r, max: Zoomed(h) } : null;
+      },
+      /** Put a window at a place on the screen, in real pixels. The frame Windows draws has see-through edges, which are allowed for. */
+      place(id, to) {
+        const h = BigInt(id); if (Iconic(h) || Zoomed(h)) Show(h, 9);
+        for (let i = 0; i < 2; i++) { // twice, because moving to a screen of another sharpness changes the size of its edges
+          const r = {}, f = Buffer.alloc(16); let [l, t, x, b] = [0, 0, 0, 0];
+          if (Rect(h, r) && Attr(h, 9, f, 16) === 0) { l = f.readInt32LE(0) - r.l; t = f.readInt32LE(4) - r.t; x = r.r - f.readInt32LE(8); b = r.b - f.readInt32LE(12); }
+          SetPos(h, 0n, to.x - l, to.y - t, to.width + l + x, to.height + t + b, 0x0004 | 0x0010);
+        }
+      },
+      bounds(id) { const r = {}, f = Buffer.alloc(16); return Attr(BigInt(id), 9, f, 16) === 0 ? { x: f.readInt32LE(0), y: f.readInt32LE(4), width: f.readInt32LE(8) - f.readInt32LE(0), height: f.readInt32LE(12) - f.readInt32LE(4) } : r; },
+      maximize(id) { Show(BigInt(id), 3); },
+      /** Goes up by one whenever something is copied. */
+      copies: () => ClipCount(),
+      /** Whether what was copied asks not to be kept, the way password managers do. */
+      secret() {
+        if (SECRET.some((f) => HasFormat(f))) return true;
+        if (!HasFormat(KEEP) || !OpenClip(0)) return false; // "may be kept": a number that is 0 for no
+        try { const g = GetClip(KEEP), p = g && Lock(g); if (!p) return false; const n = koffi.decode(p, 'uint32'); Unlock(g); return n === 0; } finally { CloseClip(); }
+      },
+      /** The files that were copied in Explorer. */
+      copied() {
+        if (!HasFormat(15) || !OpenClip(0)) return [];
+        try { const g = GetClip(15); if (!g) return []; return Array.from({ length: Math.min(100, DragFile(g, 0xffffffff, null, 0)) }, (_, i) => { const b = Buffer.alloc(65536), n = DragFile(g, i, b, 32767); return b.toString('utf16le', 0, n * 2); }); } finally { CloseClip(); }
+      },
       minimize(id) { Show(BigInt(id), 6); },
       close(id) { Post(BigInt(id), 0x10, 0, 0); },
       sleep() { koffi.load('powrprof.dll').func('uint8 __stdcall SetSuspendState(uint8 hibernate, uint8 force, uint8 noWake)')(0, 0, 0); },

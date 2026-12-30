@@ -7,9 +7,10 @@ import './look.css';
 import './home.css';
 import './files.css';
 import './deck.css';
+import './over.css';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { ChevronsLeft, ChevronsRight, ExternalLink, Maximize, Minimize, Minus, PanelLeftClose, Plus, Search as SearchIcon, Settings as Cog, Snowflake, X } from 'lucide-react';
+import { LayoutGrid, ChevronsLeft, ChevronsRight, ExternalLink, Maximize, Minimize, Minus, PanelLeftClose, Plus, Search as SearchIcon, Settings as Cog, Snowflake, X } from 'lucide-react';
 import { applyLook } from './theme.js';
 import { Backdrop } from './Backdrop.jsx';
 import { LightNav, TabArt, TabEditor, tabName, useTabMenu } from './Tabs.jsx';
@@ -28,8 +29,16 @@ import Sidebar from './Sidebar.jsx';
 import Freeze from './Freeze.jsx';
 import { SyncDialog } from './Sync.jsx';
 import { SendDialog } from './Send.jsx';
+import Over from './Over.jsx';
+import Sizes from './Sizes.jsx';
+import { Peek } from './Peek.jsx';
+import { SpaceBar } from './Spaces.jsx';
+import { WidgetPicker, useWide } from './Widgets.jsx';
+import { useCover, usePlaying } from './Playing.jsx';
+import { stage } from './Backdrop.jsx';
+import { colorsFrom, readColors } from './palette.js';
 
-const PAGES = { home: Home, apps: Apps, board: Apps, files: Files, pc: Computer, gallery: Gallery, docs: Docs, settings: Settings };
+const PAGES = { home: Home, apps: Apps, board: Apps, files: Files, pc: Computer, gallery: Gallery, docs: Docs, settings: Settings, sizes: Sizes };
 
 const Item = ({ id, icon: I, label, onClick, cls = '', on }) => <button className={'rail-item ' + cls + (on ? ' on' : '')} data-tab={id} data-tip={label} aria-current={on ? 'page' : undefined} aria-label={label} onClick={onClick}><span><I size={21} strokeWidth={1.7} /></span><b>{label}</b></button>;
 
@@ -56,11 +65,13 @@ function Rail({ active, go, act }) {
 }
 
 function TopBar({ route, full, act, onSearch, h24 }) {
-  const t = timeParts(useClock(), h24);
+  const t = timeParts(useClock(), h24), wide = useWide(), orbit = useNexus().state.settings.home.layout === 'orbit', [pick, setPick] = useState(false);
   return (
     <div className="topbar">
+      {route.page === 'home' && <SpaceBar />}{pick && <WidgetPicker onClose={() => setPick(false)} />}
       {route.page !== 'home' && <><time>{t.h}:{t.m} {t.ap}</time><button className="top-search" onClick={onSearch}><SearchIcon size={15} />Search<kbd>Ctrl K</kbd></button></>}
       <span className="grow" />
+      {route.page === 'home' && orbit && <button className="w-open" onClick={() => setPick(true)} title={wide ? 'Add, remove and arrange widgets' : 'Add and remove widgets'}><LayoutGrid size={15} />Widgets</button>}
       <button aria-label="Minimize" title="Minimize" onClick={() => act('minimize')}><Minus size={16} /></button>
       <button aria-label={full ? 'Leave fullscreen' : 'Fullscreen'} title={full ? 'Leave fullscreen' : 'Fullscreen'} onClick={() => act('toggleFull')}>{full ? <Minimize size={15} /> : <Maximize size={15} />}</button>
       <button aria-label="Close Nexus" title="Close Nexus" className="x" onClick={() => act('quit')}><X size={17} /></button>
@@ -78,17 +89,18 @@ function Main() {
   const [ask, setAsk] = useState(null);
   const [syncing, setSyncing] = useState(null), [sending, setSending] = useState(null);
   const [palette, setPalette] = useState(false);
-  const [media, setMedia] = useState(null);
+  const [media, setMedia] = useState(null), [peek, setPeek] = useState(null);
   const [arrive, setArrive] = useState(0);
   const shell = useRef(), searchRef = useRef(), tt = useRef(), routeRef = useRef(route), stateRef = useRef(state);
-  const flushers = useRef(new Set()).current;
+  const flushers = useRef(new Set()).current, openHere = useRef(), freshDoc = useRef();
   routeRef.current = route; stateRef.current = state;
 
   const toast = useCallback((text, bad) => { clearTimeout(tt.current); setToast({ text, bad }); tt.current = setTimeout(() => setToast(null), bad ? 6500 : 3200); }, []);
   const run = useCallback(async (fn) => { try { return await fn(); } catch (e) { toast(e.message, true); } }, []);
   const go = useCallback((r) => {
     if (r.openTab) { const t = stateRef.current.tabs.find((x) => x.id === r.openTab); if (t) openTab(t); return; }
-    setMedia(null); setPalette(false); setRoute(r); if (r.search) setTimeout(() => searchRef.current?.focus(), 80); if (r.add) setEditing({}); }, []);
+    if (r.hit) return openHere.current(r.hit); if (r.fresh) return freshDoc.current();
+    setMedia(null); setPeek(null); setPalette(false); setRoute(r); if (r.search) setTimeout(() => searchRef.current?.focus(), 80); if (r.add) setEditing({}); }, []);
   const openTab = useCallback((t) => run(async () => {
     if (t.type === 'page') return go({ page: t.id });
     if (t.type === 'board') return go({ page: 'board', tab: t.id });
@@ -102,7 +114,7 @@ function Main() {
 
   useEffect(() => {
     call('state').then((s) => { if (!s.tabs.find((t) => t.id === s.settings.startPage)?.hidden && PAGES[s.settings.startPage]) setRoute({ page: s.settings.startPage }); setState(s); }); call('info').then((i) => setFull(i.full));
-    const off = [nx.on('state', setState), nx.on('window', (w) => setFull(w.full)), nx.on('route', go), nx.on('shown', () => setArrive((n) => n + 1)), nx.on('flush', async () => { await Promise.all([...flushers].map((f) => f())); await call('flushed'); })];
+    const off = [nx.on('state', setState), nx.on('window', (w) => setFull(w.full)), nx.on('covered', (v) => { stage.covered = v; dispatchEvent(new Event('nexus-covered')); }), nx.on('ring', (t) => toast(`${t.label || 'Your timer'}: time is up.`)), nx.on('route', go), nx.on('shown', () => setArrive((n) => n + 1)), nx.on('flush', async () => { await Promise.all([...flushers].map((f) => f())); await call('flushed'); })];
     const key = (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'k' && !e.shiftKey) { e.preventDefault(); if (routeRef.current.page === 'home') searchRef.current?.focus(); else setPalette(true); }
       if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newDoc(); }
@@ -113,7 +125,14 @@ function Main() {
     return () => { off.forEach((f) => f()); removeEventListener('keydown', key); removeEventListener('dragover', stop); removeEventListener('drop', stop); };
   }, []);
   const active = route.tab || route.page;
-  useEffect(() => { if (state) applyLook(state.settings); }, [state?.settings]);
+  const s0 = state?.settings, [playing, playAgain] = usePlaying(!!s0 && (s0.home.playing || s0.musicGlow)), cover = useCover(playing?.art), tint = s0?.musicGlow && playing?.playing && cover ? cover : null;
+  useEffect(() => { stage.tint = tint; if (state) applyLook(state.settings, tint); }, [state?.settings, tint]);
+  // The colors of a new background are read once and then remembered.
+  useEffect(() => {
+    if (!s0?.wallpaper || !s0.autoColor || s0.palette) return; const url = `nexus://icon/${s0.wallpaper}`, keep = (c) => c && call('settings', { palette: c.join() });
+    if (!/\.(mp4|webm|m4v)$/i.test(url)) { colorsFrom(url).then(keep, () => {}); return; }
+    const v = document.createElement('video'); v.crossOrigin = 'anonymous'; v.muted = true; v.src = url + '#t=1'; v.onloadeddata = () => { try { keep(readColors(v)); } catch {} v.src = ''; }; v.load();
+  }, [s0?.wallpaper, s0?.autoColor, s0?.palette]);
   useEffect(() => { call('atPage', active); }, [active]);
 
   useEffect(() => { if (arrive) shell.current?.animate([{ opacity: 0, transform: 'translateX(-48px) scale(.985)' }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.2,.8,.2,1)' }); }, [arrive]);
@@ -142,7 +161,8 @@ function Main() {
     if (rel !== null) return openEntry({ rel, name: h.name, kind: h.kind });
     await call('openExternalPath', h.path);
   }), []);
-  const ctx = useMemo(() => ({ state, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, syncFolder: setSyncing, send: setSending, openTab, confirm }), [state]);
+  openHere.current = (h) => openEntry(h); freshDoc.current = () => newDoc();
+  const ctx = useMemo(() => ({ state, playing, playAgain, cover, peek: setPeek, go, run, toast, launch, openEntry, openHit, newDoc, searchRef, flushers, editApp: setEditing, editTab: setTabForm, syncFolder: setSyncing, send: setSending, openTab, confirm }), [state, playing, cover]);
   if (!state) return null;
   setThumbs(state);
   const Page = PAGES[route.page];
@@ -154,6 +174,7 @@ function Main() {
         <main><TopBar route={route} full={full} act={act} h24={state.settings.clock24} onSearch={() => setPalette(true)} /><div className="view" key={route.page + (route.page === 'board' ? route.tab : '')}><Page route={route} /></div></main>
       </div>
       {palette && <div className="palette-wrap" onMouseDown={(e) => e.target === e.currentTarget && setPalette(false)}><Search autoFocus onDone={() => setPalette(false)} /></div>}
+      {peek && <Peek {...peek} onClose={() => setPeek(null)} />}
       {media && <Viewer items={media.items} start={media.at} numbered={media.numbered} quiet={!state.settings.files.autoplay} onClose={() => setMedia(null)} />}
       {editing && <AppEditor app={editing} onClose={() => setEditing(null)} />}
       {tabForm && <TabEditor tab={tabForm} onClose={() => setTabForm(null)} />}
@@ -167,4 +188,4 @@ function Main() {
 
 const q = new URLSearchParams(location.search), view = q.get('view');
 document.documentElement.dataset.view = view;
-createRoot(document.getElementById('root')).render(view === 'sidebar' ? <Sidebar /> : view === 'freeze' ? <Freeze primary={q.has('primary')} /> : <Main />);
+createRoot(document.getElementById('root')).render(view === 'sidebar' ? <Sidebar /> : view === 'over' ? <Over /> : view === 'freeze' ? <Freeze primary={q.has('primary')} /> : <Main />);

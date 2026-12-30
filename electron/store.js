@@ -9,9 +9,11 @@ const DEFAULTS = {
     name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false, bootAs: 'sidebar', desktopMode: false, clickRaises: false, hideTaskbar: false,
     onClose: 'quit', afterLaunch: 'stay', confirmDelete: true,
     // look
-    scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45,
+    scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45, palette: '', autoColor: true, musicGlow: true, depth: true,
+    // instead of Windows, while Nexus is the desktop
+    winKey: true, altTab: true, ownNotices: true, clips: true, hot: { tl: 'switcher', tr: '', bl: 'start', br: 'desktop' }, units: 'auto',
     // home page
-    home: { layout: 'deck', launch: true, openBar: true, tray: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', photosCount: 20, recent: true, week: true, greeting: true, float: true, iconSize: 1 },
+    home: { layout: 'deck', launch: true, openBar: true, tray: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', photosCount: 20, recent: true, week: true, greeting: true, float: true, iconSize: 1, playing: true, places: {}, extra: [] },
     // sidebar
     sidebarSide: 'left', sidebarOffset: 0, sidebarOrb: false, sidebarAutoOrb: false, sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
     // search and web
@@ -19,12 +21,12 @@ const DEFAULTS = {
     searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',
     // files, gallery, documents
     files: { view: 'medium', sort: 'name', desc: false, group: 'none', hidden: false, ext: true, singleClick: false, thumbs: true, preview: false, folders: 'windows', dlSort: 'modified', dlDesc: true, dlGroup: 'date', tree: true, docsIn: 'nexus', autoplay: false },
-    keepZips: true, pictures: 'folders', animate: false, tileSize: 190, numbering: 'auto', slideSeconds: 4,
+    keepZips: true, pictures: 'folders', animate: false, seeHidden: false, tileSize: 190, numbering: 'auto', slideSeconds: 4,
     paper: 'dark', docFont: '', docSize: 16, spellcheck: true, pageWidth: 860, pageFill: true, docList: true, docType: 'html',
     // freeze
     freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0, freezeAuto: false,
     // shortcuts and updates
-    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L' }, updateOnStart: false,
+    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L', launcher: 'Alt+Space', clips: 'Control+Alt+V', switcher: '', space: 'Control+Alt+S' }, updateOnStart: false,
   },
   pin: null, // { salt, hash } of the freeze passcode
   apps: [], // `page` is the id of the custom tab an icon lives on, or empty for Programs
@@ -33,6 +35,10 @@ const DEFAULTS = {
   library: '', // where the library is, or empty for the usual place
   taskbarWas: null, // how the taskbar was before Nexus changed it
   note: '',
+  spaces: [], // { id, name, glyph, apps, look }: apps are the icons it shows, or null for all; look is what LOOK lists. The one in use lives in settings
+  space: '', // the one in use
+  timers: [], // { id, len, label, end }
+  clipPins: [], // copied things somebody wants to keep
   orb: null, // the middle of the circle on the screen: { x, y }
   synced: [], // folders of this computer shown under This PC: { id, name, path }
   pins: [], // library paths, or @id/... for synced folders
@@ -45,6 +51,15 @@ const DEFAULTS = {
   tasks: [],
   days: {}, // how many things were opened per day, for the weekly chart
 };
+
+/** What a space remembers. */
+const LOOK = ['scene', 'accent', 'accentCustom', 'wallpaper', 'dim', 'palette', 'autoColor', 'glow', 'home'];
+const lookOf = (s) => structuredClone(Object.fromEntries(LOOK.map((k) => [k, s[k]])));
+/** The spaces to begin with. The first is how Nexus looks now, and the others only differ in color. */
+function firstSpaces(settings) {
+  const make = (id, name, glyph, look) => ({ id, name, glyph, apps: null, look: { ...lookOf(settings), ...look } }), fresh = { wallpaper: '', palette: '', accentCustom: '' };
+  return [make('main', 'Main', 'house', {}), make('work', 'Work', 'briefcase', { ...fresh, scene: 'abyss', accent: 'ice' }), make('gaming', 'Gaming', 'game', { ...fresh, scene: 'synth', accent: 'rose' }), make('relax', 'Relax', 'coffee', { ...fresh, scene: 'ember', accent: 'sun' })];
+}
 
 const PAGES = ['home', 'apps', 'files', 'pc', 'gallery', 'docs'];
 
@@ -83,6 +98,7 @@ class Store {
     }
     delete this.data.frozen;
     this.data.tabs = mergeTabs(this.data.tabs);
+    if (!this.data.spaces.length) { this.data.spaces = firstSpaces(this.data.settings); this.data.space = 'main'; }
   }
 
   update(fn) {
@@ -104,9 +120,9 @@ class Store {
 
   /** What the interface may see: everything except the passcode hash. */
   view() {
-    const { pin, ...rest } = this.data;
+    const { pin, clipPins, ...rest } = this.data;
     return { ...rest, hasPin: !!pin };
   }
 }
 
-module.exports = { Store, DEFAULTS, mergeSettings, mergeTabs };
+module.exports = { LOOK, lookOf, Store, DEFAULTS, mergeSettings, mergeTabs };

@@ -10,16 +10,40 @@ This guide is also inside Nexus, under Settings > Guide.
 
 ## The bar on the home page, from left to right
 
-- **Start:** opens the Windows Start menu.
-- **Task view:** shows all your windows and virtual desktops.
+- **Start:** all your programs, in Nexus. Right-click for the Windows Start menu.
+- **Switch windows:** every open window in an orbit. Right-click for the task view of Windows, with its virtual desktops.
+- **Launcher (the magnifying glass):** opens, finds, calculates and does things.
 - **Open programs:** every open window. Click one to go to it. Hold the mouse over it to minimize or close it.
 - **Hidden icons (the arrow):** the icons of programs running in the background, such as chat or game launchers. These are Windows's own icons, so they open next to the Windows taskbar.
 - **Network and Bluetooth:** what you are connected to, with switches for Wi-Fi and Bluetooth if your computer has them. "Choose a network" opens the Windows list, where you type the password.
 - **Sound:** the volume of everything, and of each program that is using sound. Click an icon to mute it. You can choose which speakers or headphones to use, and turn the microphone off. Scrolling the mouse wheel over the button changes the volume without opening anything.
 - **Battery:** only on computers with a battery. How much is left, and the brightness of a built-in screen.
-- **Notifications (the bell):** Windows notifications and calendar.
-- **More (the dots):** Windows quick settings, Windows search, Run, clipboard history, screenshot, second screen, casting, display settings, night light, removing a USB drive safely, and Windows updates.
+- **Notifications (the bell):** your notifications, what is playing, timers and a calendar. Right-click for the panel of Windows.
+- **More (the dots):** Windows quick settings, Windows search, Run, clipboard, screenshot, second screen, casting, display settings, night light, removing a USB drive safely, and Windows updates.
 - **Show desktop:** minimizes every window. Click it again to bring the same windows back.
+
+## Panels that open over your programs
+
+- **Launcher (Alt+Space):** type a few letters of a program, file or document and press Enter. It also works out sums (18% of 240), converts units (6 ft in cm), starts timers (timer 10 min tea), places the window you were using (left half), changes the space, and does things such as mute, sleep or restart. Ctrl+Enter searches the web.
+- **Start (the Windows key):** your icons in groups, everything installed from A to Z, what you opened lately, and the power buttons. Typing searches right away. Windows key combinations such as Windows+E work as always.
+- **Window switcher (Alt+Tab):** a quick Alt+Tab goes to the window before. Hold Alt to see all of them, and use Tab, the arrows, the mouse wheel or a click. Drag a window onto a layout at the bottom to place it there, on any screen, or click a place for the window in front.
+- **Clipboard (Ctrl+Alt+V):** the last 60 things you copied: text, links, colors, pictures and files. Click one to paste it into the program you were using. Pin what you want to keep. Everything else is gone when Nexus closes, and passwords copied from a password manager are left out.
+- **Corners:** push the mouse into a corner of the screen for a moment. The top left opens the switcher, the bottom left Start, and the bottom right shows the desktop. They rest while a full-screen program or game is open.
+- **To change any of this:** Settings > General and Settings > Shortcuts. The Windows key, Alt+Tab and the corners work while Nexus is your desktop.
+
+## Spaces, backgrounds and music
+
+- **Spaces** are at the top of the home page. Each has its own background, colors, home page, widgets and programs. Click one to go there, scroll over them, or press Ctrl+Alt+S for the next. Click the one you are in to change its name, symbol and programs. What you change under Settings > Appearance belongs to the space you are in.
+- **Orbit turns:** scroll the mouse wheel over the icons, or drag them, to turn them around the clock.
+- **Your own background:** a picture or a video, under Settings > Appearance, or right-click one in Files or Pictures. Nexus can take its colors from it. A video rests while a program or game covers it.
+- **Now playing:** shows the song or video from Spotify, a browser and most players, with buttons and its cover. The lights take the colors of the cover. Turn that off under Settings > Appearance.
+
+## Widgets
+
+- **Add one:** click Widgets at the top of the home page, in the Orbit layout. Weather, sticky notes and timers can be there more than once.
+- **Move or resize:** drag it by its title or the small bar at the top, and by its lower right corner. Right-click for its usual place, or to take it off.
+- **Weather** comes from Open-Meteo, a free service. Only the place you chose is sent to it.
+- **On a small window** the widgets stand under each other, and cannot be moved.
 
 ## What is in front
 
@@ -31,6 +55,8 @@ This guide is also inside Nexus, under Settings > Guide.
 
 ## Files
 
+- **Quick look:** press Space on a file to see it large without opening it. The arrows go to the next one, and Space or Esc closes it.
+- **Storage map:** This PC > Storage map, or Your computer on the home page. Choose a drive or folder, and everything in it becomes an area as large as what it takes. Click a folder to go in, and right-click something to find it in Explorer or delete it. Deleted things go to the Recycle Bin.
 - **Hidden folders:** Windows can mark files and folders as hidden, and Nexus leaves those out to begin with. The bottom of the window says how many there are. Click "Show hidden items" there to see them, slightly faded, in the folder and in the folder tree.
 - **Select several at once:** hold the mouse down in an empty spot and drag a box around them. Hold Ctrl to add to what is already selected, or Ctrl+click things one by one. Near the edge, the folder scrolls along.
 - **Thumbnails:** Nexus shows the same pictures as Explorer for videos, PDFs, programs and folders. Files that are still in the cloud keep a plain icon, because looking inside would download them.
@@ -43,7 +69,7 @@ This guide is also inside Nexus, under Settings > Guide.
 
 - **Select several at once:** drag a box around pictures, starting anywhere, or Ctrl+click them. A bar at the bottom then lets you copy, send, hide or delete them. Press Esc to stop.
 - **Leave folders out of All pictures:** click "Choose folders" at the top of All pictures and uncheck the ones you do not want there or on the home page. They stay under Folders. To take a folder out of Pictures completely, right-click the folder itself.
-- **Blurred folders:** hiding a folder blurs its thumbnail. Inside it the pictures are clear, and the "Blur pictures" switch at the top blurs them all. In All pictures they stay blurred.
+- **Blurred folders:** hiding a folder blurs its thumbnail. Inside it the pictures are clear, and the "Blur pictures" switch at the top blurs them all. In All pictures they are blurred as well, until you turn on "See hidden" at the top. A picture you hid by itself stays blurred.
 
 ## Documents
 
@@ -67,7 +93,8 @@ This guide is also inside Nexus, under Settings > Guide.
 
 Windows does not let other programs replace these, so Nexus opens the Windows version:
 
-- The Start menu, and the notifications and calendar.
+- Permission to read notifications. If Windows does not give it to Nexus, the bell offers the Windows panel.
+- Windows that ask for administrator rights, and the screen after Ctrl+Alt+Delete.
 - The list of Wi-Fi networks and its passwords.
 - The menus of the hidden icons.
 - Do not disturb and night light.

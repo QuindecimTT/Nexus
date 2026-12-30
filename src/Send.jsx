@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Bluetooth, X } from 'lucide-react';
+import { Bluetooth, X, Wallpaper } from 'lucide-react';
 import { KindIcon, bytes, call, useLoad, useNexus } from './lib.jsx';
 import { Btn, Modal } from './ui.jsx';
 
@@ -28,3 +28,5 @@ export function SendDialog({ rels, onClose }) {
     </Modal>
   );
 }
+
+export const backgroundRow = (rel, { run, toast }) => ['Use as background', Wallpaper, () => run(async () => { await call('wallpaperFrom', rel); toast('That is your background now, in this space.'); })];

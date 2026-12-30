@@ -1,0 +1,43 @@
+// Windows only: the panels, the Windows key, Alt+Tab, placing windows, the clipboard, what is playing and notifications. Called from desktop.js.
+const input = require('./input'), { grab } = require('./screen'); const { execFileSync, spawn } = require('child_process');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+module.exports = async ({ app, p, win, call, ok }) => {
+  const step = async (name, fn) => { try { await fn(); } catch (e) { ok(name, false, String(e.stack).split('\n').slice(0, 4).join(' | ')); } };
+  const T = (f, a) => app.evaluate(f, a), over = () => T(() => global.nexusTest.over()), until = async (f, ms = 6000) => { const t = Date.now(); for (;;) { const v = await f(); if (v || Date.now() - t > ms) return v; await sleep(100); } };
+  await step('playing', async () => { const m = await call('playing'); ok('Windows answers what is playing', m === null || typeof m.title === 'string', JSON.stringify(m)); });
+  await step('playing something', async () => {
+    // A little song played by Nexus's own page, the way a browser would.
+    await p.evaluate(async () => { const c = new AudioContext(), o = c.createOscillator(), d = c.createMediaStreamDestination(), g = c.createGain(); g.gain.value = .01; o.connect(g).connect(d); o.start(); const rate = 8000, n = rate * 12, b = new DataView(new ArrayBuffer(44 + n)); const w = (at, s) => [...s].forEach((x, i) => b.setUint8(at + i, x.charCodeAt(0))); w(0, 'RIFF'); b.setUint32(4, 36 + n, true); w(8, 'WAVEfmt '); b.setUint32(16, 16, true); b.setUint16(20, 1, true); b.setUint16(22, 1, true); b.setUint32(24, rate, true); b.setUint32(28, rate, true); b.setUint16(32, 1, true); b.setUint16(34, 8, true); w(36, 'data'); b.setUint32(40, n, true); for (let i = 0; i < n; i++) b.setUint8(44 + i, 128 + 20 * Math.sin(i / 4)); const a = window.__a = new Audio(URL.createObjectURL(new Blob([b.buffer], { type: 'audio/wav' }))); a.loop = true; const cv = document.createElement('canvas'); cv.width = cv.height = 96; const x = cv.getContext('2d'); x.fillStyle = '#e0306a'; x.fillRect(0, 0, 96, 96); navigator.mediaSession.metadata = new MediaMetadata({ title: 'Night drive', artist: 'The Testers', album: 'Windows', artwork: [{ src: cv.toDataURL(), sizes: '96x96', type: 'image/png' }] }); await a.play().catch((e) => { window.__err = e.message; }); });
+    const m = await until(async () => { const m = await call('playing').catch((e) => ({ error: e.message })); return m?.title === 'Night drive' && m.art ? m : null; }, 9000); const last = m || await call('playing').catch((e) => e.message);
+    console.log(m ? 'ok  ' : 'info', 'a song is seen, with its cover', JSON.stringify(last), await p.evaluate(() => window.__err)); if (m) { await call('playDo', 'play'); ok('and can be paused', await until(() => p.evaluate(() => window.__a.paused))); }
+    await p.evaluate(() => { window.__a.pause(); window.__a.src = ''; });
+  });
+  await step('notifications', async () => { const n = await call('notices', true); console.log('info notifications', JSON.stringify(n).slice(0, 600)); ok('Windows answers about notifications', !!n.may); });
+  await step('clipboard', async () => {
+    execFileSync('powershell', ['-NoProfile', '-Command', "Set-Clipboard -Value 'hello from outside'"]); ok('copied text shows up', await until(async () => (await call('clips'))[0]?.text === 'hello from outside'));
+    execFileSync('powershell', ['-NoProfile', '-Command', "Set-Clipboard -LiteralPath C:\\Windows\\win.ini"]); ok('copied files show up', await until(async () => (await call('clips'))[0]?.files?.[0] === 'C:\\Windows\\win.ini'), JSON.stringify((await call('clips'))[0]));
+    execFileSync('powershell', ['-NoProfile', '-STA', '-Command', "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object Windows.Forms.DataObject; $d.SetText('hunter2'); $d.SetData('ExcludeClipboardContentFromMonitorProcessing',[byte[]](1,0,0,0)); [Windows.Forms.Clipboard]::SetDataObject($d,$true)"]); await sleep(1600); ok('a password is left out', !(await call('clips')).some((c) => c.text === 'hunter2'));
+    const f = (await call('clips')).find((c) => c.files); await call('clipTake', f.id); ok('files can be put back', /win\.ini/i.test(execFileSync('powershell', ['-NoProfile', '-Command', '(Get-Clipboard -Format FileDropList).FullName']).toString()));
+  });
+  await call('settings', { desktopMode: true, hot: { tl: 'switcher', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000);
+  await step('Windows key', async () => {
+    input.key('Super'); const o = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(900); grab('40-start'); ok('the Windows key opens the Start of Nexus', o, JSON.stringify(await over()));
+    ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode);
+    input.key('Super', 'D'); await sleep(1200); ok('Windows key and D still belongs to Windows', !(await over()).mode); input.key('Super', 'D'); await sleep(1000);
+  });
+  await step('Alt+Tab', async () => {
+    const list = await call('windowList'); console.log('info windows', JSON.stringify(list.map((w) => [w.title, w.front]))); await T(() => { global.nexusTest.went = null; }); input.key('Alt', 'Tab'); await sleep(900); ok('Alt+Tab goes to another window', !!(await T(() => global.nexusTest.went)), await T(() => global.nexusTest.went)); grab('41-alttab-after');
+    await call('over', 'switcher'); await until(async () => (await over()).on); await sleep(2500); grab('42-switcher'); const shots = await call('shots'); ok('open windows have pictures', Object.keys(shots).length > 0, Object.keys(shots).length); await call('closeOver'); await sleep(500);
+  });
+  await step('placing', async () => {
+    const w = (await call('windows')).find((x) => /notepad/i.test(x.exe) && !x.min) || (await call('windows'))[0], s = (await call('screens'))[0]; await call('placeWindow', w.id, s.id, { x: .5, y: 0, w: .5, h: 1 }); await sleep(900);
+    const [b, a] = await T(({ screen }, id) => [global.nexusTest.win32.bounds(id), screen.dipToScreenRect(null, screen.getPrimaryDisplay().workArea)], w.id); ok('a window fills the right half', Math.abs(b.x - a.width / 2) < 4 && Math.abs(b.width - a.width / 2) < 6 && Math.abs(b.height - a.height) < 6, JSON.stringify([b, a])); grab('43-placed');
+  });
+  await step('launcher and paste', async () => {
+    const w = (await call('windows')).find((x) => /notepad/i.test(x.exe)); await call('windowDo', w.id, 'activate'); await sleep(600); input.key('Alt', 'Space'); ok('Alt+Space opens the launcher', await until(async () => (await over()).mode === 'launcher')); await sleep(700); input.type('NOTEPAD'); await sleep(900); grab('44-launcher'); input.key('Escape'); await sleep(500); ok('Escape closes it and gives the keyboard back', !(await over()).mode && (await call('windows')).find((x) => x.front)?.id === w.id);
+    execFileSync('powershell', ['-NoProfile', '-Command', "Set-Clipboard -Value 'second'; Start-Sleep 1; Set-Clipboard -Value 'third'"]); await until(async () => (await call('clips'))[0]?.text === 'third'); input.key('Control', 'Alt', 'V'); await until(async () => (await over()).mode === 'clips'); await sleep(700); grab('45-clips');
+    const c = (await call('clips')).find((x) => x.text === 'second'); await call('clipTake', c.id, true); await sleep(1000); grab('46-pasted'); ok('what was picked is on the clipboard', execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Clipboard']).toString().trim() === 'second');
+  });
+  await step('corner', async () => { await call('closeOver'); await T(({ screen }) => { const b = screen.getPrimaryDisplay().bounds; global.nexusTest.win32.moveCursor({ x: b.x + 300, y: b.y + 300 }); }); await sleep(400); await T(() => global.nexusTest.win32.moveCursor({ x: 0, y: 0 })); ok('the corner of the screen opens the switcher', await until(async () => (await over()).mode === 'switcher')); await call('closeOver'); await T(() => global.nexusTest.win32.moveCursor({ x: 500, y: 400 })); });
+  await call('settings', { desktopMode: false }); await sleep(600);
+};

@@ -1,0 +1,215 @@
+// What came with 2.0: the panels that open over everything (launcher, Start, window switcher, clipboard, notifications),
+// spaces, hot corners, what is playing, weather, timers and the storage map. `n` is what main.js lends it.
+const { app, BrowserWindow, screen, desktopCapturer, Notification, net, shell } = require('electron');
+const path = require('path'), fs = require('fs'), crypto = require('crypto');
+const { spawn } = require('child_process');
+const win32 = require('./win32'), keys = require('./keys'), helper = require('./helper'), sizes = require('./sizes');
+const { Clips } = require('./clips');
+const { LOOK, lookOf } = require('./store');
+
+module.exports = (n) => {
+  const { TEST, dataDir, id, broadcast, send, shownIcon } = n, S = () => n.store.data.settings, test = () => global.nexusTest || {};
+  const MODES = ['launcher', 'start', 'switcher', 'clips', 'notices'];
+  let over, mode = null, before = null, sw = null, soon = null, clips, busy = { covered: false, game: false }, away = 0;
+
+  // ───────────── the window that opens over everything
+  function create() {
+    over = new BrowserWindow({ width: 800, height: 600, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, thickFrame: false, roundedCorners: false, icon: n.ICON, title: 'Nexus panels', webPreferences: n.webPreferences });
+    n.guard(over); over.loadURL(n.page('over'));
+    over.webContents.on('did-finish-load', () => over.webContents.setZoomFactor(S().textSize));
+    over.webContents.on('render-process-gone', () => { mode = null; over.hide(); over.reload(); });
+    over.on('blur', () => setTimeout(() => { if (mode && !over.isDestroyed() && !over.isFocused() && win32 && !win32.inFront(over) && !n.dialogs()) hide(false); }, 90));
+    over.on('close', (e) => { if (!n.quitting()) { e.preventDefault(); hide(); } });
+  }
+  const visible = () => !!mode;
+  function show(what, extra = {}) {
+    if (n.freeze.on || !over || over.isDestroyed()) return;
+    clearTimeout(soon);
+    if (!mode) before = win32?.frontId() ?? null;
+    mode = what;
+    const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+    over.setBounds(d.bounds); over.webContents.setZoomFactor(S().textSize);
+    over.showInactive(); win32?.topmost(over); over.focus(); win32?.raise(over); win32?.topmost(over);
+    send(over, 'over', { mode: what, at: Date.now(), ...extra });
+  }
+  /** `back` gives the keyboard to the window that had it before. */
+  function hide(back = true) {
+    clearTimeout(soon); if (!mode) return; mode = null; sw = null; away = Date.now();
+    send(over, 'over', { mode: null });
+    setTimeout(() => { if (!mode && !over.isDestroyed()) over.hide(); }, S().motion === 'off' ? 0 : 130);
+    if (back && before) win32?.focus(before);
+  }
+  const toggle = (what) => (mode === what ? hide() : what === 'switcher' ? openSwitcher() : show(what));
+
+  // ───────────── switching windows
+  async function windowList() {
+    const list = await n.api().windows(), me = { id: 'nexus', title: 'Nexus', name: 'Your desktop', nexus: true, exe: '', icon: null };
+    if (!n.desktop()) return list;
+    return n.inUse(n.mainWin()) || (win32 && before === null && win32.inFront(n.mainWin())) ? [me, ...list] : [...list, me];
+  }
+  async function openSwitcher(step = 0, hold = false) {
+    const list = await windowList(); if (!list.length) return hold ? undefined : show('switcher', { list: [], index: 0 });
+    // Held with Alt+Tab, a quick press only goes to the window before, without showing anything.
+    const start = (((list[0].front || list[0].nexus ? 0 : -1) + step) % list.length + list.length) % list.length;
+    sw = { list, at: start, hold };
+    clearTimeout(soon); soon = setTimeout(() => sw && show('switcher', { list: sw.list, index: sw.at, hold }), hold ? 130 : 0);
+  }
+  function stepSwitcher(d) {
+    if (!sw) return opening ? (pending += d) : void openTab(d);
+    sw.at = (sw.at + d + sw.list.length) % sw.list.length; send(over, 'overAt', sw.at);
+  }
+  let opening = false, pending = 0, ended = false;
+  async function openTab(d) { opening = true; pending = 0; ended = false; try { await openSwitcher(d, true); } finally { opening = false; } if (pending) stepSwitcher(pending); if (ended) commit(); }
+  function commit() { if (opening) { ended = true; return; } if (!sw) return; const w = sw.list[sw.at]; hide(!w); sw = null; clearTimeout(soon); if (w) goTo(w.id); }
+  function goTo(wid) { if (TEST) test().went = wid; if (wid === 'nexus') return n.showMain(); n.lower(); n.api().windowDo(wid, 'activate'); }
+
+  // ───────────── keys and corners, while Nexus is the desktop
+  function onKey(k) {
+    if (n.freeze.on) return;
+    if (k === 'start') { if (mode === 'start') hide(); else if (Date.now() - away > 250) show('start'); }
+    if (k === 'tab') stepSwitcher(1); if (k === 'tabback') stepSwitcher(-1); if (k === 'tabend') commit(); if (k === 'tabcancel') { sw = null; hide(); }
+  }
+  function listen() { const s = S(), on = n.desktop() && !!win32; keys.listen({ win: on && s.winKey, tab: on && s.altTab }, (k) => { if (!busy.game || k !== 'start') onKey(k); }); }
+  let rested = 0, lastCorner = '';
+  function corners() {
+    const s = S(); if (!n.desktop() || n.freeze.on || busy.game || !Object.values(s.hot).some(Boolean)) return;
+    const p = screen.getCursorScreenPoint(), b = screen.getDisplayNearestPoint(p).bounds, x = p.x <= b.x + 1 ? 'l' : p.x >= b.x + b.width - 2 ? 'r' : '', y = p.y <= b.y + 1 ? 't' : p.y >= b.y + b.height - 2 ? 'b' : '', at = x && y ? y + x : '';
+    if (!at) { lastCorner = ''; rested = 0; return; }
+    if (at === lastCorner || (win32 && win32.mouseDown())) return; // once per visit, and never while dragging something
+    if (++rested < 3) return;
+    lastCorner = at; rested = 0; const what = s.hot[at]; if (what) corner(what);
+  }
+  function corner(what) { if (TEST) test().corner = what; if (what === 'desktop') return n.api().showDesktop(); if (what === 'space') return api.nextSpace(1); if (what === 'nexus') return n.showMain(); if (what === 'freeze') return n.api().freeze(); if (MODES.includes(what)) toggle(what); }
+  /** Moving backgrounds rest while something covers them, and a game gets the keyboard and the corners to itself. */
+  function look() {
+    const m = n.mainWin(); if (!win32 || !m || m.isDestroyed()) return;
+    const f = win32.fullScreen(), d = screen.getDisplayMatching(m.getBounds()), px = (r) => screen.dipToScreenRect(null, r), holds = (r) => { const o = px(r); return f && f.l <= o.x + 9 && f.t <= o.y + 9 && f.r >= o.x + o.width - 9 && f.b >= o.y + o.height - 9; };
+    const now = { covered: !!holds(d.workArea), game: !!f && !f.max && screen.getAllDisplays().some((x) => holds(x.bounds)) };
+    if (now.covered !== busy.covered) send(m, 'covered', now.covered); busy = now;
+  }
+
+  // ───────────── timers
+  const alarms = new Map();
+  function arm() { for (const t of alarms.values()) clearTimeout(t); alarms.clear(); for (const t of n.store.data.timers) alarms.set(t.id, setTimeout(() => ring(t), Math.max(0, Math.min(2 ** 31 - 1, t.end - Date.now())))); }
+  function ring(t) {
+    if (t.end - Date.now() > 1000) return arm();
+    n.store.update((d) => { d.timers = d.timers.filter((x) => x.id !== t.id); }); alarms.delete(t.id); broadcast('ring', t);
+    if (TEST) test().rang = t; else if (Notification.isSupported()) { const x = new Notification({ title: t.label || 'Time is up', body: t.label ? 'Time is up.' : `Your ${Math.round(t.len / 60) || 1} minute timer has ended.`, icon: n.ICON }); x.on('click', () => n.showMain({ page: 'home' })); x.show(); }
+  }
+
+  // ───────────── weather, from Open-Meteo, which needs no account
+  const skies = new Map();
+  async function json(url) { const r = await net.fetch(url, { signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error('The weather service did not answer.'); return r.json(); }
+  const host = (k) => (TEST && process.env.NEXUS_TEST_WEATHER) || `https://${k}.open-meteo.com`;
+
+  const api = {
+    // panels
+    over: (what) => { if (!MODES.includes(what)) throw new Error('Not allowed.'); toggle(what); },
+    closeOver: (back) => hide(back !== false),
+    overAt: (i) => { if (sw && sw.list[i]) sw.at = i; },
+    switchTo: (wid) => { hide(false); goTo(String(wid)); },
+    windowList,
+    /** Small pictures of the open windows, by their id. */
+    shots: async () => {
+      if (TEST && test().shots) return test().shots;
+      const l = await desktopCapturer.getSources({ types: ['window'], thumbnailSize: { width: 900, height: 600 }, fetchWindowIcons: false }).catch(() => []);
+      return Object.fromEntries(l.filter((s) => !s.thumbnail.isEmpty()).map((s) => [s.id.split(':')[1], `data:image/jpeg;base64,${s.thumbnail.toJPEG(82).toString('base64')}`]));
+    },
+    screens: () => { const main = screen.getPrimaryDisplay().id; return screen.getAllDisplays().map((d, i) => ({ id: String(d.id), name: `Screen ${i + 1}`, main: d.id === main, w: d.workArea.width, h: d.workArea.height })); },
+    /** Put a window on a part of a screen. `z` is in parts of that screen: { x, y, w, h } from 0 to 1. */
+    placeWindow: (wid, sid, z) => {
+      const d = screen.getAllDisplays().find((x) => String(x.id) === String(sid)) || screen.getDisplayMatching(n.mainWin().getBounds()), a = d.workArea, c = (v) => Math.max(0, Math.min(1, +v || 0));
+      const l = Math.round(a.x + a.width * c(z.x)), t = Math.round(a.y + a.height * c(z.y)), r = { x: l, y: t, width: Math.round(a.x + a.width * c(z.x + z.w)) - l, height: Math.round(a.y + a.height * c(z.y + z.h)) - t };
+      if (r.width < 60 || r.height < 60) throw new Error('That place is too small.');
+      if (TEST) test().placed = [wid, r];
+      if (!win32) return; if (c(z.w) === 1 && c(z.h) === 1) { win32.place(wid, screen.dipToScreenRect(null, { ...r, width: Math.round(r.width * .7), height: Math.round(r.height * .7) })); win32.maximize(wid); } else win32.place(wid, screen.dipToScreenRect(null, r));
+    },
+    /** The same for the window that was in use before the panel opened. */
+    placeLast: (z) => { const w = before, l = w && (TEST && !win32 ? [{ id: w }] : win32.windows()).find((x) => x.id === w); if (!l) throw new Error('No window was in use.'); const c = win32 ? win32.bounds(w) : { x: 0, y: 0, width: 9, height: 9 }, d = win32 ? screen.getDisplayMatching(screen.screenToDipRect(null, c)) : screen.getPrimaryDisplay(); hide(false); api.placeWindow(w, d.id, z); win32?.focus(w); },
+    /** Open something found by a search, from a panel. */
+    openFound: async (h) => {
+      hide(false);
+      if (h.source === 'shortcut') return n.api().launch(h.id);
+      if (h.source === 'task') return n.showMain({ page: 'home' });
+      if (h.path && h.kind !== 'app') { const rel = n.lib().rel(h.path); if (rel !== null && ['folder', 'doc', 'image', 'video', 'audio'].includes(h.kind)) return n.showMain({ hit: { ...h, rel } }); }
+      n.lower(); return n.api().openExternalPath(h.path);
+    },
+    openPage: (route) => { hide(false); n.showMain(route); },
+    programIcon: (p) => shownIcon(String(p)).catch(() => null),
+
+    // what was copied
+    clips: () => clips.list.map(({ text, ...c }) => ({ ...c, ...(text !== undefined && { text: text.slice(0, 1500), length: text.length }) })),
+    clipTake: async (cid, paste) => {
+      await clips.take(String(cid), (files) => (win32 ? n.ps(`Set-Clipboard -LiteralPath (ConvertFrom-Json $env:NEXUS_CLIP)`, { NEXUS_CLIP: JSON.stringify(files) }) : Promise.resolve(void (test().files = files))));
+      clips.count = win32?.copies() ?? null; if (TEST) test().pasted = paste ? cid : null;
+      hide(true); if (paste && win32) setTimeout(() => win32.chord([0x11, 0x56]), 260);
+    },
+    clipPin: (cid) => clips.pin(String(cid)), clipRemove: (cid) => clips.remove([String(cid)]), clipClear: () => clips.clear(),
+
+    // what is playing
+    playing: () => (TEST && 'playing' in test() ? test().playing : win32 ? helper.ask('media') : null),
+    playDo: async (what, arg = '') => { if (!['play', 'next', 'prev', 'seek'].includes(what)) throw new Error('Not allowed.'); if (TEST && test().playing) { test().played = [what, arg]; if (what === 'play') test().playing.playing = !test().playing.playing; return; } if (!(await helper.ask('do', what, arg)) && what !== 'seek') return n.api().media(what); },
+    /** Bring the program that is playing to the front. */
+    playShow: async (aumid) => { const key = String(aumid).toLowerCase().replace(/\.exe$/, ''), w = (await n.api().windows()).find((x) => x.name && (key.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(key))); if (w) goTo(w.id); else throw new Error('That program has no window open.'); },
+
+    // notifications
+    notices: (ask) => (TEST && test().notices ? test().notices : win32 ? helper.ask('notices', ask ? 'ask' : 'look') : { may: 'Denied', list: [] }),
+    clearNotice: (nid) => { if (TEST && test().notices) { test().notices.list = nid === 'all' ? [] : test().notices.list.filter((x) => x.id !== nid); return; } return helper.ask('clear', nid === 'all' ? 'all' : String(+nid)); },
+    openNotice: (aumid) => { hide(false); n.lower(); if (TEST) { test().noticed = aumid; return; } if (/^[\w.!\-{}\\ ()+]+$/.test(aumid)) spawn('explorer.exe', ['shell:AppsFolder\\' + aumid], { detached: true, stdio: 'ignore' }).unref(); },
+    noticeSettings: () => shell.openExternal('ms-settings:privacy-notifications'),
+
+    // spaces: each remembers a look, a home page and which programs it shows
+    useSpace: (sid) => {
+      const d = n.store.data, to = d.spaces.find((x) => x.id === sid); if (!to || d.space === sid) return;
+      n.store.update(() => { const from = d.spaces.find((x) => x.id === d.space); if (from) from.look = lookOf(d.settings); Object.assign(d.settings, structuredClone({ ...lookOf(d.settings), ...to.look })); d.space = sid; });
+    },
+    nextSpace: (by) => { const { spaces: l, space } = n.store.data; if (l.length > 1) api.useSpace(l[(l.findIndex((x) => x.id === space) + (by < 0 ? -1 : 1) + l.length) % l.length].id); },
+    saveSpace: (s) => {
+      const name = String(s.name || '').trim().slice(0, 24); if (!name) throw new Error('Give the space a name.');
+      const d = n.store.data, was = d.spaces.find((x) => x.id === s.id), apps = Array.isArray(s.apps) ? s.apps.map(String) : null;
+      if (!was && d.spaces.length >= 9) throw new Error('Nine spaces is the most. Remove one first.');
+      const item = { id: was?.id || id(), name, glyph: String(s.glyph || 'star'), apps, look: was?.look || { ...structuredClone(lookOf(d.settings)), ...(s.look && Object.fromEntries(Object.entries(s.look).filter(([k]) => LOOK.includes(k)))) } };
+      n.store.update(() => { if (was) Object.assign(was, item); else d.spaces.push(item); }); return item.id;
+    },
+    removeSpace: (sid) => { const d = n.store.data; if (d.spaces.length < 2) throw new Error('This is the only space.'); if (d.space === sid) api.useSpace(d.spaces.find((x) => x.id !== sid).id); n.store.update(() => { d.spaces = d.spaces.filter((x) => x.id !== sid); }); },
+
+    /** Change one added widget, in whichever space it lives. */
+    widgetSet: (wid, patch) => n.store.update((d) => { for (const h of [d.settings.home, ...d.spaces.map((s) => s.look.home)]) { const i = h.extra?.findIndex((x) => x.id === wid) ?? -1; if (i >= 0) h.extra = h.extra.map((x, k) => (k === i ? { ...x, ...patch, id: x.id, type: x.type } : x)); } }),
+
+    // timers and weather
+    addTimer: (len, label) => { len = Math.round(+len); if (!(len >= 1 && len <= 86400)) throw new Error('A timer can run for up to 24 hours.'); n.store.update((d) => { d.timers = [...d.timers, { id: id(), len, label: String(label || '').slice(0, 60), end: Date.now() + len * 1000 }].slice(-20); }); arm(); },
+    stopTimer: (tid) => { n.store.update((d) => { d.timers = d.timers.filter((t) => t.id !== tid); }); arm(); },
+    findCity: async (q) => ((await json(`${host('geocoding-api')}/v1/search?count=6&language=en&format=json&name=${encodeURIComponent(String(q).slice(0, 80))}`)).results || []).map((r) => ({ name: r.name, area: [r.admin1, r.country].filter(Boolean).join(', '), lat: r.latitude, lon: r.longitude, us: r.country_code === 'US' })),
+    weather: async (lat, lon) => {
+      const key = `${(+lat).toFixed(2)},${(+lon).toFixed(2)}`, had = skies.get(key); if (had && Date.now() - had.at < 15 * 60000) return had;
+      const w = await json(`${host('api')}/v1/forecast?latitude=${(+lat).toFixed(2)}&longitude=${(+lon).toFixed(2)}&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m,relative_humidity_2m&hourly=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto&forecast_days=6`);
+      const from = Math.max(0, w.hourly.time.findIndex((t) => t >= w.current.time.slice(0, 13)));
+      const out = { at: Date.now(), now: { t: w.current.temperature_2m, feels: w.current.apparent_temperature, code: w.current.weather_code, day: !!w.current.is_day, wind: w.current.wind_speed_10m, wet: w.current.relative_humidity_2m }, hours: Array.from({ length: 13 }, (_, i) => i + from).filter((i) => w.hourly.time[i]).map((i) => ({ time: w.hourly.time[i], t: w.hourly.temperature_2m[i], code: w.hourly.weather_code[i], day: !!w.hourly.is_day[i] })), days: w.daily.time.map((d, i) => ({ date: d, code: w.daily.weather_code[i], hi: w.daily.temperature_2m_max[i], lo: w.daily.temperature_2m_min[i] })) };
+      skies.set(key, out); return out;
+    },
+
+    // storage map
+    sizesOf: (root) => { const r = path.resolve(String(root)); if (!fs.statSync(r).isDirectory()) throw new Error('That is not a folder.'); sizes.scan(r, (m) => send(n.mainWin(), 'sizes', m)); return r; },
+    sizesStop: () => sizes.stop(),
+    sizesAt: (root, p) => sizes.view(String(root), String(p)),
+    /** Only to the Recycle Bin, and never a folder that Windows or Nexus needs. */
+    sizesTrash: async (root, p) => {
+      p = path.resolve(String(p)); const rel = n.lib().rel(p);
+      if (rel !== null) await n.api().trash([rel]); else { if (n.lib().isProtected(p) || (process.platform === 'win32' && /^[a-z]:\\(windows|program files( \(x86\))?|programdata|users(\\[^\\]+)?|recovery|\$[^\\]*|[^\\]+\.sys)$/i.test(p)) || /^[a-z]:\\windows\\/i.test(p) || app.getPath('userData').startsWith(p)) throw new Error('Windows or Nexus needs that, so it stays.'); await shell.trashItem(p); }
+      await sizes.gone(String(root), p);
+    },
+  };
+  return {
+    api, show, hide, toggle, visible, listen, corners, window: () => over,
+    start() {
+      for (const f of fs.readdirSync(dataDir('icons'))) if (f.startsWith('play-')) fs.rmSync(dataDir('icons', f), { force: true });
+      helper.setup(dataDir('icons'));
+      clips = new Clips({ dir: dataDir('clips'), pinned: n.store.data.clipPins, onChange: () => send(over, 'clips'), onPins: (l) => n.store.update((d) => { d.clipPins = l; }) });
+      if (TEST) test().clips = clips; clips.tidy(); if (S().clips) clips.start();
+      create(); arm(); listen(); setInterval(corners, 90); setInterval(look, 1000);
+      if (TEST) Object.assign(test(), { onKey, corner, over: () => ({ mode, on: over.isVisible(), at: sw?.at }) });
+    },
+    clipsOn: (on) => (on ? clips.start() : clips.stop()),
+    stop() { keys.stop(); helper.stop(); clips?.stop(); clips?.list.filter((c) => !c.pin && c.kind === 'image').forEach((c) => { for (const x of ['.png', '-s.png']) fs.rmSync(path.join(clips.dir, c.key + x), { force: true }); }); },
+  };
+};

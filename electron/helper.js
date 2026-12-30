@@ -1,0 +1,106 @@
+// What is playing, and the notifications of Windows. Both are only offered to .NET, so a hidden PowerShell answers questions
+// for as long as something on the screen wants to know, and is closed a little later.
+const { spawn } = require('child_process');
+const path = require('path');
+
+const CODE = String.raw`
+using System; using System.Collections.Generic; using System.IO; using System.Linq; using System.Security.Cryptography; using System.Threading.Tasks;
+using Windows.Foundation; using Windows.Media.Control; using Windows.Storage.Streams; using Windows.UI.Notifications; using Windows.UI.Notifications.Management;
+public static class NxHelp {
+  static string dir; static GlobalSystemMediaTransportControlsSessionManager man; static Dictionary<string,string> logos = new Dictionary<string,string>();
+  static string lastSong = "", art = null; static DateTime songAt;
+  static T Get<T>(IAsyncOperation<T> op) { var t = System.WindowsRuntimeSystemExtensions.AsTask(op); if (!t.Wait(4000)) throw new Exception("Windows did not answer."); return t.Result; }
+  static string Save(IRandomAccessStreamReference r) {
+    if (r == null) return null;
+    using (var s = Get(r.OpenReadAsync())) using (var m = new MemoryStream()) {
+      System.IO.WindowsRuntimeStreamExtensions.AsStreamForRead(s).CopyTo(m); var b = m.ToArray(); if (b.Length < 60 || b.Length > 20000000) return null;
+      string name; using (var h = SHA1.Create()) name = "play-" + BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").Substring(0, 20).ToLower() + (b[0] == 0x89 ? ".png" : ".jpg");
+      var f = Path.Combine(dir, name); if (!File.Exists(f)) File.WriteAllBytes(f, b); return name;
+    }
+  }
+  static GlobalSystemMediaTransportControlsSession Now() {
+    if (man == null) man = Get(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+    var all = man.GetSessions().ToList(); var cur = man.GetCurrentSession();
+    var on = all.FirstOrDefault(x => x.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
+    return cur != null && cur.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing ? cur : on ?? cur;
+  }
+  static object Media() {
+    var s = Now(); if (s == null) return null;
+    var p = Get(s.TryGetMediaPropertiesAsync()); var i = s.GetPlaybackInfo(); var t = s.GetTimelineProperties();
+    var song = s.SourceAppUserModelId + "|" + p.Title + "|" + p.Artist + "|" + p.AlbumTitle;
+    if (song != lastSong) { lastSong = song; songAt = DateTime.Now; art = null; }
+    if (art == null || (DateTime.Now - songAt).TotalSeconds < 7) { try { art = Save(p.Thumbnail) ?? art; } catch { } } // covers often arrive later than the name
+    return new { app = s.SourceAppUserModelId, title = p.Title, artist = p.Artist, album = p.AlbumTitle, art = art, playing = i.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing,
+      pos = t.Position.TotalSeconds, len = (t.EndTime - t.StartTime).TotalSeconds, age = t.LastUpdatedTime.Year < 2000 ? 0 : (DateTimeOffset.Now - t.LastUpdatedTime).TotalSeconds, next = i.Controls.IsNextEnabled, prev = i.Controls.IsPreviousEnabled, seek = i.Controls.IsPlaybackPositionEnabled };
+  }
+  static object Do(string what, string arg) {
+    var s = Now(); if (s == null) return false;
+    if (what == "play") return Get(s.TryTogglePlayPauseAsync()); if (what == "next") return Get(s.TrySkipNextAsync()); if (what == "prev") return Get(s.TrySkipPreviousAsync());
+    if (what == "seek") return Get(s.TryChangePlaybackPositionAsync((long)(double.Parse(arg, System.Globalization.CultureInfo.InvariantCulture) * 1e7)));
+    return false;
+  }
+  static object Notices(bool ask) {
+    var l = UserNotificationListener.Current; var may = l.GetAccessStatus();
+    if (may != UserNotificationListenerAccessStatus.Allowed && ask) may = Get(l.RequestAccessAsync());
+    if (may != UserNotificationListenerAccessStatus.Allowed) return new { may = may.ToString(), list = new object[0] };
+    var list = new List<object>();
+    foreach (var n in Get(l.GetNotificationsAsync(NotificationKinds.Toast)).OrderByDescending(x => x.CreationTime).Take(80)) {
+      try {
+        string app = "", id = "", logo = null; try { app = n.AppInfo.DisplayInfo.DisplayName; id = n.AppInfo.AppUserModelId; } catch { }
+        if (id != "" && !logos.TryGetValue(id, out logo)) { try { logo = Save(n.AppInfo.DisplayInfo.GetLogo(new Size(48, 48))); } catch { } logos[id] = logo; }
+        var b = n.Notification.Visual.GetBinding(KnownNotificationBindings.ToastGeneric); var text = b == null ? new string[0] : b.GetTextElements().Select(x => x.Text).ToArray();
+        list.Add(new { id = n.Id, app = app, aumid = id, logo = logo, at = n.CreationTime.ToUnixTimeMilliseconds(), text = text });
+      } catch { }
+    }
+    return new { may = "Allowed", list = list };
+  }
+  static object Answer(string[] a) {
+    switch (a[1]) {
+      case "media": return Media(); case "do": return Do(a[2], a.Length > 3 ? a[3] : "");
+      case "notices": return Notices(a.Length > 2 && a[2] == "ask");
+      case "clear": if (a[2] == "all") UserNotificationListener.Current.ClearNotifications(); else UserNotificationListener.Current.RemoveNotification(uint.Parse(a[2])); return true;
+    } return null;
+  }
+  public static void Run(string folder) {
+    dir = folder; var js = new System.Web.Script.Serialization.JavaScriptSerializer(); var o = new StreamWriter(Console.OpenStandardOutput(), new System.Text.UTF8Encoding(false)); o.AutoFlush = true; o.WriteLine("ready");
+    string line; while ((line = Console.In.ReadLine()) != null) {
+      var a = line.Split('\t'); object r;
+      try { r = new { id = int.Parse(a[0]), value = Answer(a) }; } catch (Exception e) { while (e.InnerException != null) e = e.InnerException; r = new { id = int.Parse(a[0]), error = e.Message }; }
+      o.WriteLine(js.Serialize(r));
+    }
+  }
+}`;
+const SCRIPT = (dir) => `$ErrorActionPreference='Stop'; $ProgressPreference='SilentlyContinue';
+$m=Join-Path $env:SystemRoot 'System32\\WinMetadata'; $n=[Runtime.InteropServices.RuntimeEnvironment]::GetRuntimeDirectory();
+Add-Type -AssemblyName System.Runtime.WindowsRuntime, System.Web.Extensions;
+$r=@('Media','UI','Foundation','Storage','ApplicationModel','Data','Globalization','Graphics','System') | % { Join-Path $m "Windows.$_.winmd" } | ? { Test-Path $_ };
+$r+=@('System.Runtime.dll','System.Runtime.WindowsRuntime.dll','System.Runtime.InteropServices.WindowsRuntime.dll','System.Threading.Tasks.dll','System.Web.Extensions.dll','System.Core.dll','System.IO.dll','System.ObjectModel.dll','System.Collections.dll') | % { $p=Join-Path $n $_; if(Test-Path $p){$p}else{$_ -replace '\\.dll$',''} };
+$code=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($env:NEXUS_HELP));
+Add-Type -TypeDefinition $code -ReferencedAssemblies $r -IgnoreWarnings -WarningAction SilentlyContinue;
+[NxHelp]::Run('${dir.replace(/'/g, "''")}')`;
+
+let child = null, asked = new Map(), next = 0, falls = 0, rest, folder = '', why = '';
+function start() {
+  if (child) return child;
+  if (falls >= 3) throw new Error(why || 'Windows does not offer this here.');
+  const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(SCRIPT(folder), 'utf16le').toString('base64')],
+    { windowsHide: true, env: { ...process.env, NEXUS_HELP: Buffer.from(CODE).toString('base64') }, stdio: ['pipe', 'pipe', 'pipe'] });
+  let buf = '', err = ''; c.stdin.on('error', () => {});
+  c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l === 'ready') { falls = 0; continue; } try { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); } catch {} } });
+  c.stderr.on('data', (d) => { if (err.length < 6000) err += d; });
+  const over = () => { if (child !== c) return; child = null; falls++; why = /<S S="Error">([^<]+)/.exec(err)?.[1]?.replace(/_x000D__x000A_/g, ' ').trim() || why; if (err) console.error('helper:', err.replace(/<[^>]+>|_x000D__x000A_/g, ' ').slice(0, 900)); for (const [k, f] of [...asked]) { asked.delete(k); f({ error: 'Windows did not answer.' }); } };
+  c.on('error', over); c.on('exit', over);
+  return c;
+}
+module.exports = {
+  /** Where album covers and logos are put. */
+  setup(dir) { folder = dir; },
+  ask: (...words) => new Promise((ok, no) => {
+    let c; try { c = start(); } catch (e) { return no(e); }
+    const id = ++next, late = setTimeout(() => { asked.delete(id); no(new Error('Windows did not answer.')); if (child === c) c.kill(); }, 25000); // the first answer includes starting up
+    asked.set(id, (m) => { clearTimeout(late); m.error ? no(new Error(m.error)) : ok(m.value); });
+    c.stdin.write([id, ...words.map((w) => String(w).replace(/[\t\r\n]/g, ' '))].join('\t') + '\n');
+    clearTimeout(rest); rest = setTimeout(() => { const k = child; child = null; k?.kill(); }, 120000);
+  }),
+  stop: () => { const c = child; child = null; c?.kill(); },
+};

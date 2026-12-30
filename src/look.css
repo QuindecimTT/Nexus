@@ -1,7 +1,9 @@
 /* The look shared by everything: glass, light, and the two sidebars. */
+@property --c1 { syntax: '<color>'; inherits: true; initial-value: #ff2d55; } @property --c2 { syntax: '<color>'; inherits: true; initial-value: #00cfc4; } @property --c3 { syntax: '<color>'; inherits: true; initial-value: #ff8a1f; } @property --c4 { syntax: '<color>'; inherits: true; initial-value: #7b3cff; } @property --accent { syntax: '<color>'; inherits: true; initial-value: #5cc8ff; }
+[data-motion=full] { transition: --c1 .9s, --c2 .9s, --c3 .9s, --c4 .9s, --accent .9s; }
 :root { --c1: #ff2d55; --c2: #00cfc4; --c3: #ff8a1f; --c4: #7b3cff; --glow: 1; --bar-alpha: 1; --glass: #0b0e15a6; --r: 24px; }
 [data-glass=off] { --glass: #0c0f16f5; } [data-corners=soft] { --r: 14px; } [data-corners=sharp] { --r: 4px; }
-.scene, .wall { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; } .wall { background-size: cover; background-position: center; }
+.scene, .wall { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; } .wall { overflow: hidden; } .wall > div, .wall :is(img, video) { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; } .wall > .deep { inset: -3%; width: 106%; height: 106%; will-change: transform; } .wall > i { position: absolute; inset: 0; background: #04060a; } .wall { animation: wall 1s; } @keyframes wall { from { opacity: 0; } }
 .card { position: relative; border-radius: var(--r); border: 1px solid #ffffff17; background: linear-gradient(165deg, #ffffff0d, #ffffff03 42%), var(--glass); box-shadow: inset 0 1px 0 #ffffff14, 0 18px 50px #0006; min-width: 0; display: flex; flex-direction: column; padding: 15px 17px; overflow: hidden; }
 [data-glass=on] .card, [data-glass=on] .skin { backdrop-filter: blur(26px) saturate(1.35); }
 .card > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 28px; margin-bottom: 10px; } .card h2 { font-size: 15px; white-space: nowrap; }

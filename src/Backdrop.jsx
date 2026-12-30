@@ -1,17 +1,24 @@
 import { useEffect, useRef, useState } from 'react';
 import { sceneOf } from './theme.js';
 
-/** The home page sets where the neon rings go: { x, y, r } in page pixels, or null for none. */
-export const stage = { ring: null };
+/**
+ * What the rest of the page tells the background. `ring` is where the neon rings go: { x, y, r } in page pixels, or null for none.
+ * `tint` is four colors that take over for a while, such as those of an album cover. `burst` sends a wave of light outwards.
+ */
+export const stage = { ring: null, tint: null, at: -1e9, burst: () => { stage.at = performance.now(); }, covered: false };
+const mouse = { x: 0, y: 0 };
+addEventListener('pointermove', (e) => { mouse.x = e.clientX / innerWidth - .5; mouse.y = e.clientY / innerHeight - .5; }, { passive: true });
 
 const FRAG = `precision highp float;
-uniform vec2 R; uniform float T, G; uniform vec3 C[4]; uniform vec4 O;
+uniform vec2 R; uniform float T, G; uniform vec3 C[4]; uniform vec4 O; uniform vec2 M; uniform float B;
 float h(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
 float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
 float f(vec2 p) { float v = 0., a = .5; for (int i = 0; i < 4; i++) { v += a * n(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p; a *= .5; } return v; }
 vec3 wheel(float a) { a = fract(a) * 4.; vec3 c = mix(C[0], C[1], smoothstep(0., 1., a)); c = mix(c, C[2], smoothstep(1., 2., a)); c = mix(c, C[3], smoothstep(2., 3., a)); return mix(c, C[0], smoothstep(3., 4., a)); }
 void main() {
-  vec2 p = (gl_FragCoord.xy - .5 * R) / R.y, s = mat2(.86, .51, -.51, .86) * p;
+  vec2 o = (gl_FragCoord.xy - .5 * R) / R.y, p = o + M * .045, m = vec2(M.x * R.x / R.y, M.y);
+  p *= 1. - .22 * B * smoothstep(0., .7, length(o));
+  vec2 s = mat2(.86, .51, -.51, .86) * p;
   float t = T * .035;
   vec2 q = vec2(f(p * 1.4 + t), f(p * 1.4 - t + 7.));
   vec3 c = vec3(0.);
@@ -24,7 +31,14 @@ void main() {
     float mask = smoothstep(.22, .8, n(s * .95 + vec2(t * 1.5 + k * 11., k * 2.3)));
     c += C[i] * (band * silk * .55 + edge) * mask;
   }
-  c *= .34 + .66 * smoothstep(.15, .95, length(p * vec2(.8, 1.15)));
+  c *= .3 + .7 * smoothstep(.15, .95, length(p * vec2(.8, 1.15)));
+  c += wheel(T * .015) * .075 * exp(-length(o - m) * 4.2);
+  // Dust at three depths. What is closer moves further with the mouse.
+  for (int i = 0; i < 3; i++) {
+    float k = float(i) + 1.; vec2 g = o * (25. - k * 5.) + M * k * 1.5 + vec2(T * .03 * k, T * .018 + k * 7.), id = floor(g);
+    float z = h(id + k * 17.); if (z > .8) { vec2 at = vec2(h(id + 3.1), h(id + 9.7)) * .7 + .15; float d = length(fract(g) - at), tw = .5 + .5 * sin(T * (.5 + z) + z * 90.); c += mix(vec3(1.), C[i], .55) * tw * (.05 + .05 * k) * smoothstep(.045 + .02 * k, 0., d); }
+  }
+  if (B > .001) { float w = length(o) - (1. - B) * 1.5; c += wheel(atan(o.y, o.x) / 6.2832 + T * .05) * B * (.9 * exp(-abs(w) * 16.) + .25 * exp(-abs(w) * 4.)); }
   if (O.w > .001) {
     vec2 d = (gl_FragCoord.xy - O.xy) / O.z; float r = length(d), a = atan(d.y, d.x);
     c *= 1. - .72 * O.w * smoothstep(1.12, .55, r);
@@ -50,26 +64,31 @@ function start(canvas, get) {
   gl.useProgram(pr);
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, 'a'); gl.vertexAttribPointer(gl.getAttribLocation(pr, 'a'), 2, gl.FLOAT, false, 0, 0);
-  const u = Object.fromEntries(['R', 'T', 'G', 'C', 'O'].map((k) => [k, gl.getUniformLocation(pr, k)]));
-  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = .7, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null;
+  const u = Object.fromEntries(['R', 'T', 'G', 'C', 'O', 'M', 'B'].map((k) => [k, gl.getUniformLocation(pr, k)]));
+  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = .7, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null, mix = null, look = [0, 0];
   const loop = (now) => {
     raf = requestAnimationFrame(loop);
-    const { colors, motion, glow } = get(), still = motion === 'off';
+    if (stage.covered) { last = now; return; }
+    const { colors, motion, glow, depth } = get(), still = motion === 'off';
     const step = now - last; last = now;
     // Slow graphics get a coarser picture first, then fewer frames.
-    if (!still && step < 1000) { slow += step; if (++count === 24) { const avg = slow / count; slow = count = 0; if (avg > 26 && !gap) { if (scale > .3) scale *= .72; else gap = avg * 5; } } }
+    if (!still && step < 2500) { slow += step; if (++count >= 24 || (count >= 5 && slow > 900)) { const avg = slow / count; slow = count = 0; if (avg > 26 && !gap) { if (scale > .3) scale *= avg > 90 ? .5 : .72; else gap = avg * 5; } } }
     if (now - drawn < (gap || (motion === 'calm' ? 40 : 15))) return;
     const dt = Math.min(.1, (now - drawn) / 1000); drawn = now;
     const W = innerWidth, H = innerHeight, w = Math.round(W * scale), h = Math.round(H * scale), to = stage.ring;
     if (to) { if (ring[3] < .02) ring = [to.x, to.y, to.r, ring[3]]; for (const [i, v] of [to.x, to.y, to.r].entries()) ring[i] += (v - ring[i]) * Math.min(1, dt * 9); }
     ring[3] = still ? +!!to : ring[3] + ((to ? 1 : 0) - ring[3]) * Math.min(1, dt * 4);
-    const sig = [w, h, colors, glow, ring.map((v) => v.toFixed(2))].join();
+    const want = (stage.tint || colors).flatMap((c) => [1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) / 255) ** 1.4)), k = still || !mix ? 1 : Math.min(1, dt * 2.6);
+    mix = mix ? mix.map((v, i) => v + (want[i] - v) * k) : want;
+    for (const [i, v] of [mouse.x, -mouse.y].entries()) look[i] += ((still || !depth ? 0 : v) - look[i]) * Math.min(1, dt * 3.5);
+    const wave = still ? 0 : Math.max(0, 1 - (now - stage.at) / 1500) ** 1.6;
+    const sig = [w, h, mix, glow, ring.map((v) => v.toFixed(2))].join();
     if (still && sig === shown) return;
     shown = sig;
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
     if (!still) time += dt * (motion === 'calm' ? .4 : 1);
     gl.uniform2f(u.R, w, h); gl.uniform1f(u.T, time); gl.uniform1f(u.G, glow);
-    gl.uniform3fv(u.C, colors.flatMap((c) => [1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) / 255) ** 1.4)));
+    gl.uniform3fv(u.C, mix); gl.uniform2f(u.M, look[0], look[1]); gl.uniform1f(u.B, wave);
     gl.uniform4f(u.O, ring[0] * scale, h - ring[1] * scale, ring[2] * scale, ring[3]);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   };
@@ -77,11 +96,24 @@ function start(canvas, get) {
   return () => { cancelAnimationFrame(raf); gl.getExtension('WEBGL_lose_context')?.loseContext(); };
 }
 
+/** A picture or a video of the person's own. It leans a little away from the mouse, which gives it depth. */
+function Wall({ s, still }) {
+  const ref = useRef(), src = `nexus://icon/${s.wallpaper}`, film = /\.(mp4|webm|m4v)$/i.test(s.wallpaper);
+  useEffect(() => {
+    if (still || !s.depth) { ref.current.style.transform = ''; return; }
+    let raf, x = 0, y = 0; const go = () => { raf = requestAnimationFrame(go); if (stage.covered) return; const dx = -mouse.x - x, dy = -mouse.y - y; if (Math.abs(dx) + Math.abs(dy) < .0008) return; x += dx * .06; y += dy * .06; ref.current.style.transform = `translate3d(${(x * 3.4).toFixed(3)}%, ${(y * 3.4).toFixed(3)}%, 0)`; };
+    go(); return () => cancelAnimationFrame(raf);
+  }, [still, s.depth, s.wallpaper]);
+  useEffect(() => { const v = ref.current.querySelector('video'); if (!v) return; const f = () => { if (stage.covered || document.hidden || still) v.pause(); else v.play().catch(() => {}); }; f(); addEventListener('nexus-covered', f); document.addEventListener('visibilitychange', f); return () => { removeEventListener('nexus-covered', f); document.removeEventListener('visibilitychange', f); }; }, [src, still]);
+  return <div className="wall" key={src}><div className={s.depth && !still ? 'deep' : ''} ref={ref}>{film ? <video src={src} muted loop playsInline preload="auto" crossOrigin="anonymous" /> : <img src={src} alt="" draggable={false} />}</div><i style={{ opacity: s.dim }} /></div>;
+}
+
 export function Backdrop({ settings: s }) {
   const ref = useRef(), now = useRef();
   const [plain, setPlain] = useState(false);
-  now.current = { colors: sceneOf(s), motion: s.motion === 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'calm' : s.motion, glow: s.glow };
+  const motion = s.motion === 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'calm' : s.motion;
+  now.current = { colors: sceneOf(s), motion, glow: s.glow, depth: s.depth };
   useEffect(() => { if (s.wallpaper || plain) return; const stop = start(ref.current, () => now.current); if (!stop) setPlain(true); return stop || undefined; }, [!!s.wallpaper, plain]);
-  if (s.wallpaper) return <div className="wall" style={{ backgroundImage: `linear-gradient(rgb(4 6 10 / ${s.dim}), rgb(4 6 10 / ${s.dim})), url("nexus://icon/${s.wallpaper}")` }} />;
+  if (s.wallpaper) return <Wall s={s} still={motion === 'off'} />;
   return plain ? <div className="aurora"><i /><i /><i /><i /></div> : <canvas className="scene" ref={ref} aria-hidden />;
 }

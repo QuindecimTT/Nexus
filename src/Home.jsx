@@ -7,11 +7,50 @@ import { Art, Still } from './Moving.jsx';
 import { MenuAt, Pick } from './ui.jsx';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
+import { spaceApps, spaceNow } from './Spaces.jsx';
+import { Board, Extra, useWide } from './Widgets.jsx';
+import { PlayingCard } from './Playing.jsx';
 import Deck, { OpenBar, useOpen } from './Deck.jsx';
 
 // Where icons sit: [ring, angle]. Filled nearest first, alternating sides.
 const SEATS = [[2, 0], [2, 180], [2, 38], [2, 142], [2, -38], [2, 218], [3, 0], [3, 180], [3, 35], [3, 145], [3, -35], [3, 215], [3, 66], [3, 114], [3, -66], [3, 246]];
 const RX = [0, .245, .335, .445], RY = [0, .56, .76, 1];
+
+/**
+ * Turns the rings. The wheel and dragging give them a push, they slow down by themselves, and then settle where every name can be read.
+ * Changing the space sends them around once.
+ */
+function useSpin(ref, space, still) {
+  const s = useRef({ a: 0, v: 0, raf: 0, held: false });
+  const put = () => ref.current?.style.setProperty('--spin', s.current.a.toFixed(2) + 'deg');
+  const go = () => {
+    const o = s.current; if (o.raf) return; let last = performance.now();
+    const f = (now) => {
+      const dt = Math.min(.05, (now - last) / 1000); last = now; o.raf = requestAnimationFrame(f); if (o.held) return;
+      const home = Math.round(o.a / 360) * 360;
+      if (Math.abs(o.v) > 26) o.v *= Math.exp(-dt * 1.7); else { o.v += (home - o.a) * 14 * dt; o.v *= Math.exp(-dt * 6.5); if (Math.abs(o.v) < .6 && Math.abs(home - o.a) < .15) { cancelAnimationFrame(o.raf); o.raf = 0; o.a = o.v = 0; put(); ref.current?.classList.remove('spinning'); return; } }
+      o.a += o.v * dt; put();
+    };
+    ref.current?.classList.add('spinning'); o.raf = requestAnimationFrame(f);
+  };
+  useEffect(() => () => cancelAnimationFrame(s.current.raf), []);
+  const was = useRef(space);
+  useEffect(() => {
+    if (was.current === space) return; was.current = space; if (still) return;
+    stage.burst(); ref.current.animate([{ '--turned': '-300deg', '--far': 1.7 }, { '--turned': '0deg', '--far': 1 }], { duration: 1500, easing: 'cubic-bezier(.13,.9,.25,1)' });
+  }, [space]);
+  if (still) return {};
+  return {
+    onWheel: (e) => { if (e.target.closest('.search') || Math.abs(e.deltaY) < 4) return; s.current.v = Math.max(-620, Math.min(620, s.current.v + e.deltaY * 1.5)); go(); },
+    onPointerDown: (e) => {
+      if (e.button !== 0 || e.target.closest('button,.search,input')) return;
+      const el = ref.current, o = s.current, r = el.getBoundingClientRect(), turn = (m) => Math.atan2((m.clientY - r.top - r.height / 2) * r.width / r.height, m.clientX - r.left - r.width / 2) * 180 / Math.PI; let was = turn(e), t = performance.now(), on = false;
+      const move = (m) => { let d = turn(m) - was; d = (d + 540) % 360 - 180; if (!on && Math.abs(d) < 1.2) return; if (!on) { on = true; o.held = true; go(); } const now = performance.now(); o.v = o.v * .6 + d / Math.max(.008, (now - t) / 1000) * .4; t = now; was = turn(m); o.a += d; put(); };
+      const end = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', end); removeEventListener('blur', end); o.held = false; if (performance.now() - t > 120) o.v = 0; o.v = Math.max(-620, Math.min(620, o.v)); };
+      addEventListener('pointermove', move); addEventListener('pointerup', end); addEventListener('blur', end);
+    },
+  };
+}
 
 export function greeting(h) { return h < 5 ? 'Still up' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening'; }
 
@@ -35,13 +74,15 @@ function Orbit() {
   const icon = Math.max(46, Math.min(74, H * .108, W * .068) * (H > 560 ? s.home.iconSize : Math.min(1, s.home.iconSize)));
   const ryMax = H / 2 - icon * .82;
   const rings = [1, 2, 3].map((i) => ({ rx: W * RX[i], ry: ryMax * RY[i] }));
-  const seat = (i) => { const [r, d] = SEATS[i], a = d * Math.PI / 180; return { left: W / 2 + rings[r - 1].rx * Math.cos(a), top: H / 2 + rings[r - 1].ry * Math.sin(a), '--i': i }; };
-  const apps = state.apps.filter((a) => !a.page), over = apps.length > SEATS.length;
+  // Where an icon sits is worked out by the page itself, so the rings can turn without drawing everything again. The outer ring goes the other way.
+  const seat = (i) => { const [r, d] = SEATS[i]; return { '--rx': rings[r - 1].rx + 'px', '--ry': rings[r - 1].ry + 'px', '--a': d + 'deg', '--way': r === 3 ? -.6 : 1, '--i': i }; };
+  const spin = useSpin(ref, state.space, s.motion === 'off');
+  const apps = spaceApps(state), over = apps.length > SEATS.length;
   const shown = apps.slice(0, over ? SEATS.length - 1 : SEATS.length);
   const ghosts = apps.length ? Math.min(1, SEATS.length - shown.length) : 6;
 
   return (
-    <section className={'orbit' + (s.home.float ? ' float' : '')} ref={ref} onMouseMove={drift} style={{ '--H': H + 'px', '--W': W + 'px' }}>
+    <section className={'orbit' + (s.home.float ? ' float' : '')} ref={ref} onMouseMove={drift} {...spin} style={{ '--H': H + 'px', '--W': W + 'px' }}>
       {box && <svg className="rings" width={W} height={H} aria-hidden>
         <defs><linearGradient id="ring" x1="0" x2="1"><stop offset="0" stopColor="var(--c1)" stopOpacity=".5" /><stop offset=".5" stopColor="#fff" stopOpacity=".07" /><stop offset="1" stopColor="var(--c2)" stopOpacity=".5" /></linearGradient></defs>
         {rings.slice(1).map((r, i) => { const d = `M${W / 2 - r.rx},${H / 2}a${r.rx},${r.ry} 0 1,1 ${2 * r.rx},0a${r.rx},${r.ry} 0 1,1 ${-2 * r.rx},0`; return (
@@ -77,12 +118,12 @@ function Gauge({ label, v, text, note, c }) {
 }
 
 function System() {
-  const { state } = useNexus();
+  const { state, go } = useNexus();
   const [s, set] = useState(null);
   useEffect(() => { let live = true; const f = () => !document.hidden && call('system').then((x) => live && set(x)).catch(() => {}); f(); const t = setInterval(f, 3000); return () => { live = false; clearInterval(t); }; }, []);
   const all = state.tasks.length, done = state.tasks.filter((t) => t.done).length, pct = (v) => `${Math.round((v || 0) * 100)}%`;
   return (
-    <section className="card system"><header><h2>Your computer</h2></header>
+    <section className="card system"><header><h2>Your computer</h2><button className="link" onClick={() => go({ page: 'sizes' })}>Storage map</button></header>
       <div className="gauges"><Gauge label="Processor" c="var(--c1)" v={s?.cpu} text={pct(s?.cpu)} /><Gauge label="Memory" c="var(--c4)" v={s?.mem} text={pct(s?.mem)} /><Gauge label="Disk Space" c="var(--c3)" v={s?.disk} text={pct(s?.disk)} note={s && `${bytes(s.diskFree)} free`} /><Gauge label="Tasks" c="var(--c2)" v={all ? done / all : 0} text={all ? `${done}/${all}` : '0'} note={all ? 'done' : 'none yet'} /></div>
     </section>
   );
@@ -187,14 +228,10 @@ export default function Home() {
   return <OrbitHome h={h} />;
 }
 function OrbitHome({ h }) {
-  const [open, act] = useOpen(h.openBar);
-  const left = h.system || h.tasks || h.week, right = h.calendar || h.spotlight;
-  return (
-    <div className={`home${left ? ' has-l' : ''}${right ? ' has-r' : ''}`}>
-      <Orbit />
-      {left && <div className="side l">{h.system && <System />}{h.week && <Week />}{h.tasks && <Tasks />}</div>}
-      {right && <div className="side r">{h.calendar && <Calendar />}{h.spotlight && <Spotlight />}</div>}
-      {(h.openBar || h.tray || h.recent) && <div className="home-low">{(h.openBar || h.tray) && <OpenBar open={open} act={act} />}{h.recent && <Recent />}</div>}
-    </div>
-  );
+  const [open, act] = useOpen(h.openBar), wide = useWide();
+  const bar = (h.openBar || h.tray) && <OpenBar open={open} act={act} />;
+  const all = [['system', System], ['week', Week], ['tasks', Tasks], ['playing', PlayingCard], ['calendar', Calendar], ['spotlight', Spotlight]].filter(([k]) => h[k]).map(([k, C]) => [k, <C />]), more = h.extra.map((x) => [x.id, <Extra item={x} />]);
+  if (wide) return <div className="home free"><Board h={h} cards={[['orbit', <Orbit />], ...(h.recent ? [['recent', <Recent />]] : []), ...all, ...more]} />{bar}</div>;
+  const side = [...all, ...more];
+  return <div className="home flow"><Orbit />{bar}{side.length > 0 && <div className="side">{side.map(([k, el]) => <div className="cell" key={k}>{el}</div>)}</div>}{h.recent && <Recent />}</div>;
 }

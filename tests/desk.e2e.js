@@ -153,8 +153,8 @@ const step = async (name, fn) => { try { await Promise.race([fn(), sleep(60000).
     await b('Battery').click(); await p.getByText('About 2 h 23 min left').waitFor(); await p.keyboard.press('Escape');
     // On Windows these open the real panels, which tests/taskbar.js looks at.
     if (!WIN) {
-      await b('Battery').click(); await p.getByLabel('Screen brightness').fill('35'); await is('bright', 35); await b('Notifications').click(); await is('panel', 'notifications'); await b('Start').click(); await is('panel', 'start');
-      await b('More Windows buttons').click(); await p.getByRole('menuitem', { name: 'Clipboard history' }).click(); await is('panel', 'clipboard'); await b('Show desktop').click(); await is('cleared', ['11']);
+      await b('Battery').click(); await p.getByLabel('Screen brightness').fill('35'); await is('bright', 35); await b('Notifications').click({ button: 'right' }); await p.getByRole('menuitem', { name: 'Notifications of Windows' }).click(); await is('panel', 'notifications'); await b('Start').click({ button: 'right' }); await p.getByRole('menuitem', { name: 'Windows Start menu' }).click(); await is('panel', 'start');
+      await b('More Windows buttons').click(); await p.getByRole('menuitem', { name: 'Night light' }).click(); await is('panel', 'nightlight'); await b('Show desktop').click(); await is('cleared', ['11']);
     }
     await call('settings', { home: { tray: false } }); await until(async () => !(await p.locator('.tray').count())); await call('settings', { home: { tray: true, openBar: false } }); await b('Show desktop').waitFor(); await call('settings', { home: { openBar: true } }); await assert.rejects(call('panel', 'constructor'), /Not allowed/);
   });

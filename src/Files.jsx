@@ -1,11 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import {
-  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, Eye, EyeOff, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow,
-} from 'lucide-react';
+  ArrowDownAZ, ArrowLeft, ArrowRight, ArrowUp, ChevronRight, ClipboardPaste, Copy, ExternalLink, Eye, EyeOff, FileArchive, FilePlus2, Folder, FolderInput, FolderOpen, FolderPlus, FolderSync, HardDrive, HardDriveUpload, Images, Info, Link2, Monitor, PackageOpen, PanelLeft, PanelRight, Pencil, Pin, PinOff, Plus, RefreshCw, Scissors, Search, SlidersHorizontal, SquareTerminal, Trash2, Unplug, Upload, X, AppWindow, ChartPie } from 'lucide-react';
 import { isVeiled, KIND, KindIcon, ago, bytes, call, full, nx, thumb, useLoad, useNexus } from './lib.jsx';
 import { Art, Look, Still } from './Moving.jsx';
 import { useLasso } from './Lasso.jsx';
-import { bluetoothRow } from './Send.jsx';
+import { backgroundRow, bluetoothRow } from './Send.jsx';
 import { Ask, Btn, Empty, MenuAt, Modal, Seg, Switch, useDrop } from './ui.jsx';
 import { SyncMark, stopSync } from './Sync.jsx';
 import { tabName } from './Tabs.jsx';
@@ -173,8 +172,8 @@ function Explorer({ route, home }) {
     const pasteRow = (into) => (clip.rels.length ? [['Paste', ClipboardPaste, () => paste(into)]] : []);
     setMenu({ x: e.clientX, y: e.clientY, items: !it ? [['New folder', FolderPlus, mk], ['New text file', FilePlus2, mkFile], ['Add files', Upload, pick], ...pasteRow(rel), null, ['Refresh', RefreshCw, reload], ['Copy path', Link2, () => copyPath([rel])], ['Open terminal here', SquareTerminal, () => run(() => call('terminal', rel))], ['Open in Explorer', ExternalLink, () => run(() => call('openLibrary', rel))], null, ['Properties', Info, () => setProps(rel)]]
       : many ? [...edit, ['Compress to .zip', FileArchive, () => zip(many)], ['Copy paths', Link2, () => copyPath(many)], bluetoothRow(many, nexus.send), null, [`Delete ${many.length} items`, Trash2, () => trash(many), true]]
-        : [['Open', FolderOpen, () => openEntry(it)], ...(it.dir ? [] : [['Open in its usual program', AppWindow, () => run(() => call('openFile', it.rel))], ['Open with…', ExternalLink, () => run(() => call('openWith', it.rel))]]),
-          ...(/\.zip$/i.test(it.name) ? [['Unpack to Pictures', Images, () => unzip(it, 'Pictures')], ['Unpack here', PackageOpen, () => unzip(it, rel)]] : []),
+        : [['Open', FolderOpen, () => openEntry(it)], ['Quick look (Space)', Eye, () => nexus.peek({ items: list, start: list.findIndex((x) => x.rel === it.rel) })], ...(it.dir ? [] : [['Open in its usual program', AppWindow, () => run(() => call('openFile', it.rel))], ['Open with…', ExternalLink, () => run(() => call('openWith', it.rel))]]),
+          ...(['image', 'video'].includes(it.kind) ? [backgroundRow(it.rel, nexus)] : []), ...(/\.zip$/i.test(it.name) ? [['Unpack to Pictures', Images, () => unzip(it, 'Pictures')], ['Unpack here', PackageOpen, () => unzip(it, rel)]] : []),
           ...(it.dir ? [['View as photo album', Images, () => goTo({ page: 'gallery', album: it.rel })], ...(pc ? [] : it.sync === 'on' || it.sync === 'lost' ? [['Stop syncing', Unplug, () => stopSync(state.links.find((l) => l.rel === it.rel), nexus)]] : it.sync ? [] : [['Sync with Windows', FolderSync, () => syncFolder(it.rel)]])] : []), null, ...edit, ...(it.dir ? pasteRow(it.rel) : []), ['Rename', Pencil, () => rename(it)], ['Compress to .zip', FileArchive, () => zip([it.rel])], ['Copy path', Link2, () => copyPath([it.rel])], bluetoothRow([it.rel], nexus.send), null,
           [state.pins.includes(it.rel) ? 'Unpin from home' : 'Pin to home', state.pins.includes(it.rel) ? PinOff : Pin, () => run(() => call('togglePin', it.rel))], ['Show in Explorer', ExternalLink, () => run(() => call('reveal', it.rel))], ['Properties', Info, () => setProps(it.rel)], null, ['Delete', Trash2, () => trash([it.rel]), true]] });
   };
@@ -191,6 +190,7 @@ function Explorer({ route, home }) {
     else if (k === 'F2' && one) rename(one);
     else if (k === 'F5') { done(); reload(); }
     else if (k === 'Enter' && one) { done(); openEntry(one); }
+    else if (k === ' ' && some) { done(); const from = Math.max(0, list.findIndex((x) => x.rel === (sel.has(list[was]?.rel) ? list[was].rel : picked[0]))); nexus.peek({ items: list, start: from, onMove: (x) => land(list.indexOf(x)) }); }
     else if (k === 'Escape') setSel(new Set());
     else if (c && k === 'a') { done(); setSel(new Set(list.map((x) => x.rel))); }
     else if (c && k === 'c' && some) { done(); take(picked, false); } else if (c && k === 'x' && some) { done(); take(picked, true); } else if (c && k === 'v') { done(); paste(); }
@@ -280,7 +280,7 @@ export function Computer({ route }) {
   return (
     <div className="page pc"><header className="page-head"><div><h1>{tabName(state.tabs.find((t) => t.id === 'pc'))}</h1><p>Your real folders, live. Anything you change here changes on your computer, and the other way around.</p></div><Btn icon={FolderPlus} kind="primary" onClick={() => sync()}>Choose folders</Btn></header>
       <h2 className="sub">Drives</h2>
-      <div className="drives">{places?.drives?.map((d) => { const s = has(d.path), used = d.total ? 1 - d.free / d.total : 0; return <button key={d.path} className="drive" onClick={() => (s ? open(s) : sync([d.path]))}><span className="drive-pic"><HardDrive size={30} strokeWidth={1.4} /></span><div><b>{d.name}</b>{d.total > 0 && <><i className="bar"><b style={{ width: `${used * 100}%` }} className={used > .9 ? 'hot' : ''} /></i><small>{bytes(d.free)} free of {bytes(d.total)}</small></>}</div><span className="pillow">{s ? 'Open' : 'Add'}</span></button>; })}</div>
+      <div className="drives">{places?.drives?.map((d) => { const s = has(d.path), used = d.total ? 1 - d.free / d.total : 0; return <button key={d.path} className="drive" onClick={() => (s ? open(s) : sync([d.path]))}><span className="drive-pic"><HardDrive size={30} strokeWidth={1.4} /></span><div><b>{d.name}</b>{d.total > 0 && <><i className="bar"><b style={{ width: `${used * 100}%` }} className={used > .9 ? 'hot' : ''} /></i><small>{bytes(d.free)} free of {bytes(d.total)}</small></>}</div><span className="pillow">{s ? 'Open' : 'Add'}</span></button>; })}<button className="drive" onClick={() => go({ page: 'sizes' })}><span className="drive-pic"><ChartPie size={30} strokeWidth={1.4} /></span><div><b>Storage map</b><small>See what fills your disks, and clean up</small></div><span className="pillow">Open</span></button></div>
       <h2 className="sub">Your folders</h2>
       {state.synced.length ? <div className="drives">{state.synced.map((s) => <div key={s.id} className="drive folder" onContextMenu={(e) => ctx(e, s)}><button className="cover" aria-label={`Open ${s.name}`} onClick={() => open(s)} /><span className="drive-pic"><Folder size={30} strokeWidth={1.4} /></span><div><b>{s.name}</b><small title={s.path}>{s.path}</small></div><button className="icon-btn" aria-label={`Stop showing ${s.name}`} title="Stop showing here" onClick={() => drop(s)}><X size={15} /></button></div>)}</div>
         : <p className="none">Nothing chosen yet. Add a whole drive above, one of the folders below, or press Choose folders to pick any others.</p>}

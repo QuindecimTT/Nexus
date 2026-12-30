@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bluetooth, Copy, Eye, EyeOff, RotateCcw, ChevronLeft, ChevronRight, ExternalLink, FolderMinus, FolderOpen, Images, ImagePlus, Pause, Pencil, Play, Trash2, X, ZoomIn, ZoomOut } from 'lucide-react';
 import { bytes, call, full, isVeiled, nx, useLoad, useNexus } from './lib.jsx';
 import { Art, MoveMark, Still, isVideo } from './Moving.jsx';
@@ -6,7 +6,7 @@ import { tabName } from './Tabs.jsx';
 import { AllFolders } from './AllFolders.jsx';
 import { clip } from './Files.jsx';
 import { useLasso } from './Lasso.jsx';
-import { bluetoothRow } from './Send.jsx';
+import { backgroundRow, bluetoothRow } from './Send.jsx';
 import { Ask, Btn, Empty, MenuAt, Seg, Switch, useDrop } from './ui.jsx';
 
 /** `quiet`: nothing plays until Play is pressed, not even what was opened. `auto`: everything plays, also when stepping through. */
@@ -52,7 +52,10 @@ export default function Gallery({ route }) {
   const [albums] = useLoad(() => call('albums'), [state.leftOut.join('|')]);
   const [album, reload] = useLoad(() => (inAlbum ? call('album', route.album) : Promise.resolve(null)), [route.album, state.settings.numbering]);
   const everything = !inAlbum && state.settings.pictures === 'all', [limit, setLimit] = useState(300);
-  const [all, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything, state.leftOut.join('|'), state.notInAll.join('|')]);
+  const [found, again] = useLoad(() => (everything ? call('photos') : Promise.resolve(null)), [everything, state.leftOut.join('|'), state.notInAll.join('|')]);
+  // Pictures out of hidden folders are blurred in All pictures as well, until somebody asks to see them. One that is hidden by itself stays blurred.
+  const inHidden = everything && !!found?.some?.((x) => state.veiled.some((v) => x.rel.startsWith(v + '/'))), see = state.settings.seeHidden;
+  const all = useMemo(() => (everything && see && Array.isArray(found) ? found.map((x) => ({ ...x, clear: true })) : found), [found, see, everything]);
   const [sel, setSel] = useState(new Set()), page = useRef();
   // A box can start anywhere here, also on a picture. A press without moving still opens it.
   const [press] = useLasso(page, { sel, onSel: setSel, can: (e) => !e.target.closest('header, .viewer, .pick-bar, .more-row, .empty') });
@@ -83,7 +86,7 @@ export default function Gallery({ route }) {
   const skip = (rel) => { const on = state.notInAll.includes(rel); return [on ? 'Show in All pictures again' : 'Leave out of All pictures', on ? Images : FolderMinus, () => run(async () => { await call('skipInAll', rel, !on); if (!on) toast('Left out of All pictures. It is still here, under Folders.'); })]; };
   const leave = (rel) => ['Leave this folder out of Pictures', FolderMinus, () => run(async () => { await call('leaveOut', rel, true); toast('Left out. Bring it back in Settings > Pictures.'); if (inAlbum) go({ page: 'gallery' }); })];
   const save = (p) => run(() => call('settings', p)), numbersOn = inAlbum ? !!album?.numbered : state.settings.numbering === 'always';
-  const tops = (numbers) => <span className="top-flips">{veiledAlbum && <label title="The folder itself stays blurred"><span>Blur pictures</span><Switch label="Blur pictures" on={!clear} onChange={(v) => run(() => call('blurInside', route.album, v))} /></label>}{numbers && <label><span>Numbers</span><Switch label="Numbers" on={numbersOn} onChange={(v) => save({ numbering: v ? 'always' : 'never' })} /></label>}<label title="Off: GIFs and videos stand still until you click them"><span>Play GIFs and videos</span><Switch label="Play GIFs and videos" on={state.settings.animate} onChange={(v) => save({ animate: v })} /></label></span>;
+  const tops = (numbers) => <span className="top-flips">{inHidden && <label title="Shows the pictures that are inside folders you have hidden"><span>See hidden</span><Switch label="See hidden" on={see} onChange={(v) => save({ seeHidden: v })} /></label>}{veiledAlbum && <label title="The folder itself stays blurred"><span>Blur pictures</span><Switch label="Blur pictures" on={!clear} onChange={(v) => run(() => call('blurInside', route.album, v))} /></label>}{numbers && <label><span>Numbers</span><Switch label="Numbers" on={numbersOn} onChange={(v) => save({ numbering: v ? 'always' : 'never' })} /></label>}<label title="Off: GIFs and videos stand still until you click them"><span>Play GIFs and videos</span><Switch label="Play GIFs and videos" on={state.settings.animate} onChange={(v) => save({ animate: v })} /></label></span>;
   const count = (n, videos) => `${n} ${videos ? (n === 1 ? 'item' : 'items') : n === 1 ? 'image' : 'images'}`;
   const addBtn = <Btn icon={ImagePlus} kind="primary" onClick={pick}>Add photos or .zip</Btn>;
   const progress = prog && <div className="progress" role="status">Unpacking {prog.name}<i><b style={{ width: `${prog.n / prog.of * 100}%` }} /></i>{prog.n} of {prog.of}</div>;
@@ -105,7 +108,7 @@ export default function Gallery({ route }) {
     else if (e.ctrlKey && e.key.toLowerCase() === 'a' && shown.length) { e.preventDefault(); setSel(new Set(shown.map((x) => x.rel).filter(Boolean))); } else if (e.ctrlKey && e.key.toLowerCase() === 'c' && chosen.length) many.copy();
   };
   const folderOf = (im) => im.rel.split('/').slice(0, -1).join('/');
-  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} data-rel={im.rel} aria-pressed={chosen.length ? sel.has(im.rel) : undefined} className={(isVeiled(im) ? 'veiled' : '') + (sel.has(im.rel) ? ' picked' : '')} onClick={(e) => tap(e, im.rel, () => setOpen(i))} title={im.name} onContextMenu={(e) => { e.preventDefault(); if (chosen.length > 1 && sel.has(im.rel)) return manyMenu(e); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })]] : []), bluetoothRow([im.rel], send), null, ['Delete', Trash2, () => del(im), true]] }); }}><Art e={im} alt={im.name} play={state.settings.animate} /><MoveMark e={im} />{numbered && <span className="num">{im.n ?? i + 1}</span>}<em>{im.name}</em></button>)}</div>;
+  const photos = (imgs, numbered) => <div className="photos-grid">{imgs.map((im, i) => <button key={im.rel} data-rel={im.rel} aria-pressed={chosen.length ? sel.has(im.rel) : undefined} className={(isVeiled(im) ? 'veiled' : '') + (sel.has(im.rel) ? ' picked' : '')} onClick={(e) => tap(e, im.rel, () => setOpen(i))} title={im.name} onContextMenu={(e) => { e.preventDefault(); if (chosen.length > 1 && sel.has(im.rel)) return manyMenu(e); setMenu({ x: e.clientX, y: e.clientY, items: [['Show in Explorer', ExternalLink, () => run(() => call('reveal', im.rel))], ['Rename', Pencil, () => setAsk({ title: 'Rename', label: 'New name', value: im.name, onDone: (v) => run(async () => { await call('rename', im.rel, v); reload(); again(); }) })], backgroundRow(im.rel, { run, toast }), ...looks(im.rel), ...(folderOf(im) ? [['Use as folder thumbnail', Images, () => run(async () => { await call('setCover', folderOf(im), im.rel); toast('Thumbnail changed.'); })]] : []), bluetoothRow([im.rel], send), null, ['Delete', Trash2, () => del(im), true]] }); }}><Art e={im} alt={im.name} play={state.settings.animate} /><MoveMark e={im} />{numbered && <span className="num">{im.n ?? i + 1}</span>}<em>{im.name}</em></button>)}</div>;
 
   let body;
   if (inAlbum) {
