@@ -25,7 +25,8 @@ module.exports = async ({ app, p, call, ok }) => {
     // The same folder, side by side with Explorer.
     let theirs = []; try { const out = await order(''); console.log(out.split(/\r?\n/)[0]); theirs = out.split(/\r?\n/).filter((l) => l.startsWith('UIItem|')).map((l) => l.split('|')[1]); grab('30-explorer'); } finally { shut(); }
     await call('dashboard'); await call('syncFolders', [DL]); await call('settings', { files: { view: 'medium' } }); const rel = await call('relOf', DL); await p.getByRole('navigation', { name: 'Main' }).getByRole('button', { name: 'This PC', exact: true }).click(); await p.locator('.drive', { hasText: 'Downloads' }).last().click(); await p.locator('.entry', { hasText: 'old picture' }).waitFor(); await sleep(6000); grab('33-nexus-downloads');
-    const bare = (n) => n.replace(/\.\w+$/, ''), mine = (await p.locator('.entry b').allTextContents()).map(bare); theirs = theirs.map(bare); ok('Downloads is in the same order as in Explorer', theirs.length > 8 && mine.join() === theirs.join(), JSON.stringify([mine, theirs]));
+    // Explorer only names the rows that fit in its window.
+    const bare = (n) => n.replace(/\.\w+$/, ''), mine = (await p.locator('.entry b').allTextContents()).map(bare); theirs = theirs.map(bare); ok('Downloads is in the same order as in Explorer', theirs.length > 8 && mine.slice(0, theirs.length).join() === theirs.join(), JSON.stringify([mine, theirs]));
     const look = (n) => p.evaluate(async (src) => { const i = new Image(); i.src = src; await i.decode(); return i.naturalWidth; }, `nexus://look/${encodeURIComponent(rel)}/${encodeURIComponent(n)}?t=1`);
     for (const n of ['program.exe', 'With pictures', 'new.txt']) { const w = await look(n); ok('Windows gives a picture for ' + n, w > 30, String(w)); }
     console.log('empty folder', await look('Old folder'));

@@ -8,7 +8,7 @@ if (process.parentPort) {
   const GetDC = user.func('intptr __stdcall GetDC(intptr w)'), DropDC = user.func('int32 __stdcall ReleaseDC(intptr w, intptr dc)');
   // SIZE is two 32-bit numbers handed over together, which is the same as one 64-bit number.
   const GetImage = koffi.proto('int32 __stdcall NX_GetImage(void *self, int64 size, int32 flags, void *out)'), Release = koffi.proto('uint32 __stdcall NX_Release(void *self)');
-  const FACTORY = Buffer.from('798bc1bc16ba2f4480c48a59c30c463b', 'hex'); FACTORY.subarray(0, 4).reverse(); FACTORY.subarray(4, 6).reverse(); FACTORY.subarray(6, 8).reverse();
+  const FACTORY = Buffer.from('798bc1bc16ba2f4480c48a59c30c463b', 'hex'); // bcc18b79-ba16-442f-80c4-8a59c30c463b, the way it lies in memory
   const at = (p) => BigInt(koffi.decode(p, 'uintptr')), method = (obj, slot) => at(at(obj) + BigInt(slot * 8));
 
   /** `real` is a true preview of what is inside, otherwise the icon of its kind. */
