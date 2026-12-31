@@ -27,6 +27,18 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
     ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode);
     input.key('Super', 'D'); await sleep(1200); ok('Windows key and D still belongs to Windows', !(await over()).mode); input.key('Super', 'D'); await sleep(1000);
   });
+  await step('Windows key, whatever happens', async () => {
+    const start = () => until(async () => { const o = await over(); return o.mode === 'start' && o.on; }), away = async () => { await call('closeOver'); await sleep(700); };
+    // A window that fills the screen but is no game, such as a film.
+    const w = (await call('windows')).find((x) => /notepad/i.test(x.exe)); await call('settings', { keysRest: false }); await call('windowDo', w.id, 'activate'); await T(({ screen }, id) => { const { width, height } = screen.getPrimaryDisplay().size, f = screen.getPrimaryDisplay().scaleFactor; global.nexusTest.win32.place(id, { x: 0, y: 0, width: Math.round(width * f), height: Math.round(height * f) }); }, w.id); await sleep(2500);
+    input.key('Super'); ok('the Windows key works over a window that fills the screen', await start()); await away(); await T((_, id) => global.nexusTest.win32.place(id, { x: 80, y: 80, width: 700, height: 500 }), w.id); await call('settings', { keysRest: true }); await sleep(600);
+    await T(() => { global.nexusTest.keys.child().kill(); }); await sleep(3000); input.key('Super'); ok('and after its listener ended', await start()); await away();
+    // The page of the panels is stuck.
+    await T(() => { global.nexusTest.page().webContents.executeJavaScript('for(;;);').catch(() => {}); }); await sleep(300); const old = await T(() => global.nexusTest.page().id); input.key('Super'); await sleep(5000); ok('and with a stuck page, which is made again', await start() && (await T(() => global.nexusTest.page().id)) !== old, JSON.stringify(await T(() => global.nexusTest.trouble))); grab('48-start-again'); await away();
+    // All of Nexus is stuck. Windows opens its own Start.
+    const busy = T(() => { const t = Date.now(); while (Date.now() - t < 9000); }); await sleep(300); input.key('Super'); await sleep(2500); grab('49-windows-start'); await busy; await sleep(800); const said = await T(() => global.nexusTest.trouble || []); ok('and with Nexus stuck, Windows opens its own', said.some((x) => /own Start/.test(x)) && !(await over()).mode, JSON.stringify([said, await over(), await T(() => global.nexusTest.win32.inUseBeside(global.nexusTest.page()))]));
+    input.key('Escape'); await sleep(700); input.key('Super'); ok('and it works again afterwards', await start()); await away();
+  });
   await step('Alt+Tab', async () => {
     const list = await call('windowList'); console.log('info windows', JSON.stringify(list.map((w) => [w.title, w.front]))); await T(() => { global.nexusTest.went = null; }); input.key('Alt', 'Tab'); await sleep(1200); ok('Alt+Tab opens the switcher, and it stays', (await over()).mode === 'switcher' && (await over()).on); grab('47-alttab-open'); input.key('Alt', 'Tab'); await sleep(600); ok('and the same keys close it', !(await over()).mode);
     input.key('Alt', 'Tab'); await sleep(1000); input.key('Return'); await sleep(700); ok('Enter goes to the window', !!(await T(() => global.nexusTest.went)) && !(await over()).mode, await T(() => global.nexusTest.went)); await T(() => { global.nexusTest.went = null; });

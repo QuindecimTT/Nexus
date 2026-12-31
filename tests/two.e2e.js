@@ -120,5 +120,10 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
     await T(() => { for (const k of ['playing', 'notices', 'shots', 'windows']) delete global.nexusTest[k]; });
     await require('./panels')({ dir, app, p, win: page, call, ok: (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; } });
   }
+  if (!WIN) await step('a stuck panel is made again', async () => {
+    await T(() => { global.nexusTest.page().webContents.executeJavaScript('for(;;);').catch(() => {}); }); await sleep(200); const old = await T(() => global.nexusTest.page().id); await T(() => { global.nexusTest.onKey('start'); });
+    const again = await until(async () => (await T(() => global.nexusTest.page().id)) !== old && app.windows().find((w) => w !== o && w.url().includes('view=over')), 8000); await again.locator('.start-menu').waitFor(); await sleep(400);
+    assert.equal((await T(() => global.nexusTest.over())).mode, 'start'); assert.match((await T(() => global.nexusTest.trouble)).join(), /start did not show/); await sleep(1800); assert.equal((await T(() => global.nexusTest.trouble)).length, 1);
+  });
   console.log(errors.length ? 'page errors:\n' + [...new Set(errors)].join('\n') : 'no page errors'); await Promise.race([app.close().catch(() => {}), sleep(4000)]); process.exit(bad ? 1 : 0);
 })();

@@ -14,13 +14,14 @@ const close = (back = true) => call('closeOver', back);
 
 export default function Over() {
   const [state, setState] = useState(null), [now, set] = useState({ mode: null }), [msg, setMsg] = useState(null), t = useRef();
-  useEffect(() => { call('state').then(setState); const off = [nx.on('state', setState), nx.on('over', set)]; return () => off.forEach((f) => f()); }, []);
+  useEffect(() => { call('state').then(setState); const off = [nx.on('state', setState), nx.on('over', set)]; call('overReady'); return () => off.forEach((f) => f()); }, []);
   useEffect(() => { if (state) applyLook(state.settings); }, [state?.settings]);
   const toast = useCallback((text) => { clearTimeout(t.current); setMsg(text); t.current = setTimeout(() => setMsg(null), 5000); }, []);
   const run = useCallback(async (fn) => { try { return await fn(); } catch (e) { toast(e.message); } }, []);
   const ctx = useMemo(() => ({ state, run, toast }), [state]);
   const Panel = { launcher: Launcher, start: Start, switcher: Switcher, clips: Clips, notices: Notices }[now.mode];
   useEffect(() => { const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, []);
+  useEffect(() => { if (state && now.mode) call('overUp', now.at); }, [!state, now.at]);
   if (!state || !Panel) return null;
   setThumbs(state);
   return <Ctx.Provider value={ctx}><div className={'over o-' + now.mode} key={now.at} onMouseDown={(e) => { if (e.target === e.currentTarget || e.target.dataset.out !== undefined) close(); }}><Panel now={now} />{msg && <div className="toast bad" role="status">{msg}</div>}</div></Ctx.Provider>;

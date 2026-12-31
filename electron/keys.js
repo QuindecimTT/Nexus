@@ -1,5 +1,6 @@
 // The Windows key and Alt+Tab, for as long as Nexus is the desktop. Windows asks this process about every key before it
 // does anything with it, so it is kept apart: however busy Nexus is, typing never waits for it, and if it stops, Windows takes over again.
+const LATE = 1500;
 if (process.parentPort) {
   const koffi = require('koffi'), user32 = koffi.load('user32.dll'), kernel32 = koffi.load('kernel32.dll');
   koffi.struct('NX_K', { vk: 'uint32', scan: 'uint32', flags: 'uint32', time: 'uint32', extra: 'uintptr' });
@@ -10,13 +11,19 @@ if (process.parentPort) {
   const say = (what) => process.parentPort.postMessage(what), msg = Buffer.alloc(48);
   // A key nobody has, pressed before the Windows key or Alt comes up again. Windows then sees a combination, and does not open its own menu.
   const mask = () => { Press(0xe8, 0, 0, 0n); Press(0xe8, 0, 2, 0n); };
+  // Nexus has to answer that Start is there. If it is stuck, the key press goes to Windows, so a menu opens either way.
+  let asked = 0;
+  const askStart = () => { asked = Date.now(); say({ start: asked }); };
+  const unanswered = () => { if (!asked || Date.now() - asked < LATE) return; asked = 0; Press(0x11, 0, 0, 0n); Press(0x1b, 0, 0, 0n); Press(0x1b, 0, 2, 0n); Press(0x11, 0, 2, 0n); say('late'); };
   let on = { win: false, tab: false }, alone = false, tabbing = false, alt = false, shift = false, hook = null;
   const fn = koffi.register((code, w, l) => {
     if (code >= 0) try {
       const k = koffi.decode(l, 'NX_K'), up = (k.flags & 128) !== 0;
       if (k.vk !== 0xe8) {
+        // The Windows key coming up can be missed, such as after Windows+L. It does not repeat after another key, so a new press always counts.
+        if (alone && k.vk !== 0x5b && k.vk !== 0x5c && Down(0x5b) >= 0 && Down(0x5c) >= 0) alone = false;
         if (k.vk === 0x5b || k.vk === 0x5c) {
-          if (!up) { if (!alone) alone = 'yes'; } else { if (alone === 'yes' && on.win) { mask(); say('start'); } alone = false; }
+          if (!up) alone = 'yes'; else { if (alone === 'yes' && on.win) { mask(); askStart(); } alone = false; }
         } else if (alone && !up) alone = 'used';
         if (k.vk === 0xa0 || k.vk === 0xa1) shift = !up;
         if (k.vk === 0xa4 || k.vk === 0x12) { alt = !up; if (up && tabbing) { tabbing = false; mask(); say('tabend'); } }
@@ -29,23 +36,31 @@ if (process.parentPort) {
     return Next(null, code, w, l);
   }, koffi.pointer(Hook));
   const install = () => { const old = hook; hook = SetHook(13, fn, Mod(null), 0); if (old) Unhook(old); };
-  install(); setInterval(install, 60000); // Windows quietly drops a listener that was ever slow
-  process.parentPort.on('message', ({ data }) => { on = data; });
-  const loop = () => { Wait(0, null, false, 30, 0x4ff); while (Peek(msg, 0, 0, 0, 1)); setImmediate(loop); };
+  install(); setInterval(install, 15000); // Windows quietly drops a listener that was ever slow
+  process.parentPort.on('message', ({ data }) => { if (data === 'ping') say('pong'); else if (data === 'done') asked = 0; else on = data; });
+  const loop = () => { Wait(0, null, false, 30, 0x4ff); while (Peek(msg, 0, 0, 0, 1)); unanswered(); setImmediate(loop); };
   loop(); say('ready');
 } else {
-  let child = null, want = null, falls = 0;
+  let child = null, want = null, falls = 0, silent = 0, note = () => {};
+  // A listener that no longer answers is replaced. Until the new one is there, Windows handles its keys itself.
+  setInterval(() => { if (!child) return; if (++silent > 3) { note('the key listener stopped answering'); child.kill(); } else child.postMessage('ping'); }, 4000).unref?.();
   module.exports = {
     /** `on` is { win, tab }. With both off nothing runs. */
     listen(on, say) {
       want = on.win || on.tab ? on : null;
       if (!want) { const c = child; child = null; c?.kill(); return; }
-      if (!child && falls < 5) {
+      if (!child) {
+        silent = 0; const born = Date.now();
         const c = child = require('electron').utilityProcess.fork(__filename, [], { serviceName: 'Nexus keys', stdio: 'ignore' });
-        c.on('message', (m) => { if (m === 'ready') c.postMessage(want || on); else if (child === c) say(m); });
-        c.on('exit', () => { if (child !== c) return; child = null; falls++; setTimeout(() => want && module.exports.listen(want, say), 1500); });
+        c.on('message', (m) => { silent = 0; if (m === 'pong') return; if (m === 'ready') return c.postMessage(want || on); if (child !== c) return; if (m === 'late') return note('Nexus was busy, so Windows opened its own Start');
+          if (m.start) { if (Date.now() - m.start < LATE - 100 && say('start') !== false) c.postMessage('done'); } else say(m); });
+        c.on('exit', () => { if (child !== c) return; child = null; falls = Date.now() - born > 60000 ? 0 : falls + 1; note('the key listener ended and starts again'); setTimeout(() => want && module.exports.listen(want, say), Math.min(30000, 400 * 2 ** falls)); });
       } else child?.postMessage(on);
     },
+    /** After sleep or the lock screen a listener can be dead without knowing it. */
+    renew(say) { if (!want || !child) return; const c = child; child = null; c.kill(); this.listen(want, say); },
+    onTrouble(fn) { note = fn; },
+    child: () => child,
     stop() { want = null; const c = child; child = null; c?.kill(); },
   };
 }
