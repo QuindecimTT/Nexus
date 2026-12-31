@@ -139,6 +139,7 @@ const KEY_ACTIONS = {
 function registerKeys() {
   globalShortcut.unregisterAll();
   const failed = [];
+  if (more?.resting()) return failed; // a game has every key to itself
   for (const [name, fn] of Object.entries(KEY_ACTIONS)) {
     const accel = store.data.settings.keys[name];
     if (!accel) continue;
@@ -877,8 +878,8 @@ const api = {
     const before = store.data.settings, clean = {};
     for (const [k, v] of Object.entries(patch)) {
       const base = DEFAULTS.settings[k];
-      if (!(k in DEFAULTS.settings) || k === 'searchFolders' || typeof v !== typeof base) continue;
-      clean[k] = base && typeof base === 'object' ? { ...before[k], ...Object.fromEntries(Object.entries(v).filter(([n, x]) => n in base && typeof x === typeof base[n])) } : v;
+      if (!(k in DEFAULTS.settings) || k === 'searchFolders' || typeof v !== typeof base || Array.isArray(v) !== Array.isArray(base)) continue;
+      clean[k] = base && typeof base === 'object' && !Array.isArray(base) ? { ...before[k], ...Object.fromEntries(Object.entries(v).filter(([n, x]) => n in base && typeof x === typeof base[n])) } : v;
     }
     store.update((d) => { d.settings = { ...d.settings, ...clean }; });
     const now = store.data.settings, has = (...ks) => ks.some((k) => k in clean);
@@ -886,6 +887,7 @@ const api = {
     if (has('hideTaskbar')) taskbar();
     if (has('desktopMode')) { raised = true; if (full) setFull(true); }
     if (has('desktopMode', 'winKey', 'altTab')) more.listen();
+    if (has('keysRest', 'gameApps')) more.checkGame(true);
     if (has('clips')) more.clipsOn(now.clips);
     if (has('sidebarSide', 'sidebarDisplay')) store.data.settings.sidebarOffset = 0; // chosen from a list, so back to the edge
     if (has('sidebarOrb') && orbOn() && strayOrb()) store.data.orb = null;
@@ -918,7 +920,7 @@ const api = {
   },
   clearCache: async () => { shownIcons.clear(); for (const n of await fsp.readdir(dataDir('icons'))) if (n.startsWith('seen-')) await fsp.rm(dataDir('icons', n), { force: true }); for (const n of await fsp.readdir(dataDir('thumbs'))) await fsp.rm(dataDir('thumbs', n), { force: true }); },
   backup: async () => {
-    const { pin, recents, orb, library, taskbarWas, clipPins, timers, ...rest } = store.data;
+    const { pin, recents, usedApps, usedOff, orb, library, taskbarWas, clipPins, timers, ...rest } = store.data;
     const icons = {};
     for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), ...Object.values(rest.covers), rest.settings.wallpaper, ...rest.spaces.map((s) => s.look.wallpaper)].filter(Boolean))) { const big = await fsp.stat(dataDir('icons', n)).then((x) => x.size > 40e6, () => true); if (!big) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => ''); }
     const file = TEST ? path.join(TEST, 'backup.json') : (await saveDialog( { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
@@ -1326,6 +1328,7 @@ const api = {
 };
 
 more = require('./more')({
+  openWindows, starts, iconColor, registerKeys: () => registerKeys(),
   TEST, ICON, dataDir, id, broadcast, send, shownIcon, guard, page, webPreferences, showMain, inUse, desktop, ps: bar.ps,
   get store() { return store; }, get freeze() { return freeze; }, lib: () => lib, api: () => api, mainWin: () => mainWin, quitting: () => quitting, dialogs: () => dialogs,
   lower: () => { if (desktop() && raised) { raised = false; win32?.bottom(mainWin); } },

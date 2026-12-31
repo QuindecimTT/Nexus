@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, ArrowDown, ArrowUp, Database, Download, ExternalLink, Eye, EyeOff, FileText, Folder, FolderOpen, FolderPlus, House, ImagePlus, Images, KeyRound, Keyboard, Palette, PanelLeft, Pencil, Plus, RefreshCw, RotateCcw, Search, SlidersHorizontal, Snowflake, Trash2, Upload, X } from 'lucide-react';
+import { BookOpen, Check, ArrowDown, ArrowUp, Database, Download, ExternalLink, Eye, EyeOff, FileText, Folder, FolderOpen, FolderPlus, House, ImagePlus, Images, KeyRound, Keyboard, Palette, PanelLeft, Pencil, Plus, RefreshCw, RotateCcw, Search, SlidersHorizontal, Snowflake, Trash2, Upload, X } from 'lucide-react';
 import guide from '../docs/GUIDE.md?raw';
-import { KIND, bytes, call, nx, useLoad, useNexus } from './lib.jsx';
+import { AppArt, KIND, bytes, call, nx, useLoad, useNexus } from './lib.jsx';
 import { ACCENTS, SCENES, accentOf } from './theme.js';
 import { LightNav, TabArt, removeTab, tabName } from './Tabs.jsx';
 import { LibraryDialog, SyncMark, stopSync } from './Sync.jsx';
@@ -122,6 +122,16 @@ const SECTIONS = [
 
 const CORNERS = [['', 'Nothing'], ['switcher', 'Window switcher'], ['start', 'Start'], ['launcher', 'Launcher'], ['clips', 'Clipboard'], ['notices', 'Notifications'], ['space', 'Next space'], ['desktop', 'Show the desktop']];
 
+/** Which programs get every key to themselves. */
+function Games() {
+  const [s, save] = useSave(), [apps, set] = useState([]), low = (p) => p.toLowerCase(), on = (x) => s.gameApps.some((g) => low(g) === low(x));
+  useEffect(() => { call('recentApps').then((l) => set(l.filter((a) => /\.exe$/i.test(a.exe))), () => {}); }, []);
+  const all = [...s.gameApps.filter((g) => !apps.some((a) => low(a.exe) === low(g))).map((g) => ({ key: g, exe: g, name: g.split(/[\\/]/).pop().replace(/\.exe$/i, '') })), ...apps];
+  return <Group title="While you play"><Flip k="keysRest" title="Let games have every key" note="While a game is in front, Nexus lets go of all its shortcuts, the Windows key and Alt+Tab. They work again as soon as you leave the game. Full-screen games and games from Steam, Epic and other stores are noticed by themselves." />
+    {s.keysRest && all.length > 0 && <Row title="Also count these as games" note="For games that run in a window, or any program that needs its own keys. Programs you used lately are listed here." />}
+    {s.keysRest && all.length > 0 && <div className="game-list">{all.map((a) => <button key={a.key} aria-pressed={on(a.exe)} onClick={() => save({ gameApps: on(a.exe) ? s.gameApps.filter((g) => low(g) !== low(a.exe)) : [...s.gameApps, a.exe] })}><AppArt app={a} size={26} />{a.name}{on(a.exe) && <Check size={15} />}</button>)}</div>}</Group>;
+}
+
 export default function Settings({ route }) {
   const nexus = useNexus(), { state, run, toast, confirm, editTab, go } = nexus;
   const s = state.settings, h = s.home;
@@ -183,6 +193,7 @@ export default function Settings({ route }) {
         <Row title="Freeze by itself" note={state.hasPin ? 'When the mouse and keyboard have not been touched.' : 'Set a passcode first.'}><Pick label="Freeze by itself" value={String(s.freezeIdle)} onChange={(v) => save({ freezeIdle: +v })} options={[['0', 'Never'], ...[2, 5, 10, 15, 30, 60].map((n) => [String(n), `After ${n} minutes`])]} /></Row></Group>
       <Group title="While frozen"><Choice k="freezeStyle" title="Show" options={[['aurora', 'Moving lights'], ['desktop', 'My desktop, held still']]} /><Flip k="freezeClock" title="Show the time" /><Row title="Message" note="For example: Back in ten minutes."><Text label="Message" value={s.freezeText} maxLength={80} onSave={(v) => save({ freezeText: v })} /></Row></Group></>,
     keys: () => <><Group title="From anywhere in Windows"><Row title="Switch between dashboard and sidebar"><Hotkey label="Switch between dashboard and sidebar" value={s.keys.toggle} onChange={(v) => save({ keys: { toggle: v } })} /></Row><Row title="Freeze the screen"><Hotkey label="Freeze the screen" value={s.keys.freeze} onChange={(v) => save({ keys: { freeze: v } })} /></Row>{[['launcher', 'Launcher'], ['clips', 'Clipboard'], ['switcher', 'Window switcher'], ['space', 'Next space']].map(([k, t]) => <Row key={k} title={t}><Hotkey label={t} value={s.keys[k]} onChange={(v) => save({ keys: { [k]: v } })} /></Row>)}</Group>
+      <Games />
       <Group title="Inside Nexus"><dl className="keys">{[['Ctrl+K', 'Search'], ['Ctrl+Enter', 'In the search bar: search the web'], ['Ctrl+N', 'New document'], ['F11', 'Fullscreen on or off'], ['Alt+Left, Alt+Right', 'In folders: back and forward'], ['Alt+Up', 'In folders: up one folder'], ['Ctrl+L', 'In folders: type an address'], ['Ctrl+Shift+N', 'In folders: new folder'], ['F2', 'In folders: rename'], ['Ctrl+X, Ctrl+C, Ctrl+V', 'In folders: cut, copy, paste'], ['Alt+Enter', 'In folders: properties']].map(([k, t]) => <div key={k}><dt>{k.split(', ').map((x) => <kbd key={x}>{x}</kbd>)}</dt><dd>{t}</dd></div>)}</dl></Group></>,
     guide: () => <Guide />,
     updates: () => <><Updates version={info?.version} /><Group title="Automatic"><Flip k="updateOnStart" title="Look for updates when Nexus starts" note="Only looks. Nothing is installed until you say so." /></Group></>,

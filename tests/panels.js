@@ -40,6 +40,12 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
     execFileSync('powershell', ['-NoProfile', '-Command', "Set-Clipboard -Value 'second'; Start-Sleep 1; Set-Clipboard -Value 'third'"]); await until(async () => (await call('clips'))[0]?.text === 'third'); input.key('Control', 'Alt', 'V'); await until(async () => (await over()).mode === 'clips'); await sleep(700); grab('45-clips');
     const c = (await call('clips')).find((x) => x.text === 'second'); await call('clipTake', c.id, true); await sleep(1000); grab('46-pasted'); ok('what was picked is on the clipboard', execFileSync('powershell', ['-NoProfile', '-Command', 'Get-Clipboard']).toString().trim() === 'second');
   });
+  await step('keys in a game', async () => {
+    const w = (await call('windows')).find((x) => /notepad/i.test(x.exe)), held = () => T(({ globalShortcut }) => globalShortcut.isRegistered('Alt+Space')); await call('windowDo', w.id, 'activate'); await sleep(600);
+    input.key('Shift', 'Tab'); await sleep(600); ok('Shift+Tab is left alone', !(await over()).mode);
+    await call('settings', { gameApps: [w.exe] }); ok('keys rest while a game is in front', await until(async () => !(await held()))); input.key('Alt', 'Space'); await sleep(900); ok('Alt+Space goes to the game', !(await over()).mode); input.key('Escape'); input.key('Shift', 'Tab'); await sleep(500); ok('and so does Shift+Tab', !(await over()).mode);
+    await call('settings', { gameApps: [] }); ok('and they come back', await until(held)); await sleep(1200); input.key('Super'); ok('with the Windows key', await until(async () => (await over()).mode === 'start')); await call('closeOver'); await sleep(500);
+  });
   await step('corner', async () => { await call('closeOver'); await T(({ screen }) => { const b = screen.getPrimaryDisplay().bounds; global.nexusTest.win32.moveCursor({ x: b.x + 300, y: b.y + 300 }); }); await sleep(400); await T(() => global.nexusTest.win32.moveCursor({ x: 0, y: 0 })); ok('the corner of the screen opens the switcher', await until(async () => (await over()).mode === 'switcher')); await call('closeOver'); await T(() => global.nexusTest.win32.moveCursor({ x: 500, y: 400 })); });
   await call('settings', { desktopMode: false }); await sleep(600);
 };

@@ -1,7 +1,7 @@
 // The panels that open over every program: the launcher, Start, the window switcher, the clipboard and the notifications.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowUpRight, Bell, BellOff, Calculator, ChevronLeft, ChevronRight, ClipboardList, Copy, Files as FilesIcon, Globe, Image as ImageIcon, Link2, Lock, LogOut, Minus, Moon, Palette, Pin, PinOff, Power, RotateCcw, Search, Settings2, Snowflake, Timer, Trash2, Type, X } from 'lucide-react';
-import { AppArt, Ctx, KIND, KindIcon, Logo, ago, call, docTitle, iconUrl, longDate, nx, timeParts, useClock, useNexus } from './lib.jsx';
+import { AppWindow, ArrowUpRight, Bell, BellOff, Calculator, ChevronLeft, ChevronRight, ClipboardList, Copy, FileText, Files as FilesIcon, Globe, Image as ImageIcon, Link2, Lock, LogOut, Minus, Moon, Palette, Pin, PinOff, Power, RotateCcw, Search, Settings2, Snowflake, Timer, Trash2, Type, X } from 'lucide-react';
+import { AppArt, Ctx, KIND, KindIcon, Logo, ago, call, docTitle, iconUrl, longDate, nx, setThumbs, thumb, timeParts, useClock, useNexus } from './lib.jsx';
 import { applyLook } from './theme.js';
 import { answer, span, timerOf } from './calc.js';
 import { commandsFor } from './commands.jsx';
@@ -22,6 +22,7 @@ export default function Over() {
   const Panel = { launcher: Launcher, start: Start, switcher: Switcher, clips: Clips, notices: Notices }[now.mode];
   useEffect(() => { const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, []);
   if (!state || !Panel) return null;
+  setThumbs(state);
   return <Ctx.Provider value={ctx}><div className={'over o-' + now.mode} key={now.at} onMouseDown={(e) => { if (e.target === e.currentTarget || e.target.dataset.out !== undefined) close(); }}><Panel now={now} />{msg && <div className="toast bad" role="status">{msg}</div>}</div></Ctx.Provider>;
 }
 
@@ -82,28 +83,63 @@ function Launcher() {
   );
 }
 
+const NEXT = { ArrowRight: [1, 0], ArrowLeft: [-1, 0], ArrowDown: [0, 1], ArrowUp: [0, -1] };
+/** Moves to the nearest button in the direction of an arrow key. */
+function stepTo(root, from, [dx, dy]) {
+  const mid = (el) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [x, y] = mid(from); let best, low = Infinity;
+  for (const el of root.querySelectorAll('button:not([tabindex="-1"])')) { if (el === from || !el.offsetParent) continue; const [a, b] = mid(el), on = (a - x) * dx + (b - y) * dy, off = Math.abs((a - x) * dy) + Math.abs((b - y) * dx); if (on < 6) continue; const cost = on + off * 2.4; if (cost < low) { low = cost; best = el; } }
+  best?.focus(); best?.scrollIntoView({ block: 'nearest' });
+}
+const ROOMS = [['files', FilesIcon, 'Files'], ['gallery', ImageIcon, 'Pictures'], ['docs', FileText, 'Documents'], ['settings', Settings2, 'Settings']];
+const isProgram = (r) => r.kind === 'app' || /\.(exe|lnk|url|appref-ms)$/i.test(r.name);
+
 function Start() {
-  const { state, run } = useNexus(), [q, setQ] = useState(''), [programs, set] = useState(null), [at, setAt] = useState(0), [sure, setSure] = useState(''), input = useRef(), rail = useRef(), now = useClock(), found = useFinds(q), [act, sureCmd] = useAct();
-  useEffect(() => { input.current.focus(); call('programs').then(set, () => set([])); }, []); useEffect(() => { setAt(0); }, [q]);
+  const { state, run } = useNexus(), [q, setQ] = useState(''), [programs, set] = useState(null), [recent, setRecent] = useState(null), [at, setAt] = useState(0), [sure, setSure] = useState(''), root = useRef(), input = useRef(), rail = useRef(), now = useClock(), found = useFinds(q), [act, sureCmd] = useAct();
+  const load = () => call('recentApps').then(setRecent, () => setRecent([]));
+  useEffect(() => { input.current.focus(); load(); call('programs').then(set, () => set([])); }, []); useEffect(() => { setAt(0); }, [q]);
   const letters = useMemo(() => { const m = new Map(); for (const p of programs || []) { const k = /\p{L}/u.test(p.name[0]) ? p.name[0].toUpperCase() : '#'; m.has(k) ? m.get(k).push(p) : m.set(k, [p]); } return [...m].sort(([a], [b]) => (a === '#') - (b === '#') || a.localeCompare(b)); }, [programs]);
-  const groups = [['Pinned', spaceApps(state)], ...state.tabs.filter((t) => t.type === 'board' && !t.hidden).map((t) => [t.name, state.apps.filter((a) => a.page === t.id)])].filter(([, l]) => l.length);
+  const groups = [['Pinned', spaceApps(state)], ...state.tabs.filter((t) => t.type === 'board' && !t.hidden).map((t) => [t.name, state.apps.filter((a) => a.page === t.id)])].filter(([, l]) => l.length), lately = state.recents.filter((r) => !isProgram(r)).slice(0, 6);
   const t = timeParts(now, state.settings.clock24), power = [['lock', Lock, 'Lock'], ['sleep', Moon, 'Sleep'], ['signout', LogOut, 'Sign out'], ['restart', RotateCcw, 'Restart'], ['off', Power, 'Shut down']];
   const press = (k) => { if (['signout', 'restart', 'off'].includes(k) && sure !== k) { setSure(k); setTimeout(() => setSure(''), 3500); return; } run(async () => { await close(); await call('power', k); }); };
-  const key = (e) => { if (!q.trim()) return; if (e.key === 'ArrowDown') { e.preventDefault(); setAt((a) => Math.min(a + 1, found.length - 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setAt((a) => Math.max(a - 1, 0)); } if (e.key === 'Enter' && found.length) { e.preventDefault(); act(found[at], q); } };
+  const nexus = (page = 'home') => run(() => call('openPage', { page })), forget = (k) => run(async () => { await call('forgetApp', k); await load(); });
+  const key = (e) => {
+    if (!q.trim()) {
+      if (e.key === 'Enter' && e.target === input.current) { e.preventDefault(); return nexus(); }
+      if (NEXT[e.key] && (e.target !== input.current || e.key === 'ArrowDown')) { e.preventDefault(); if (e.target === input.current) root.current.querySelector('.st-core').focus(); else if (e.target.closest('button')) stepTo(root.current, e.target.closest('button'), NEXT[e.key]); return; }
+      if (e.key === 'Delete' && e.target.dataset.app) forget(e.target.dataset.app);
+      if (e.key.length === 1 && e.key !== ' ' && !e.ctrlKey && !e.altKey && !e.metaKey) input.current.focus(); // typing searches, wherever the keyboard is
+      return;
+    }
+    if (e.key === 'ArrowDown') { e.preventDefault(); setAt((a) => Math.min(a + 1, found.length - 1)); } if (e.key === 'ArrowUp') { e.preventDefault(); setAt((a) => Math.max(a - 1, 0)); } if (e.key === 'Enter' && found.length) { e.preventDefault(); act(found[at], q); }
+  };
+  // The light takes the color of what is pointed at, and Nexus leans toward the mouse.
+  const warm = (e) => { const c = e.target.closest?.('[data-c]')?.dataset.c; root.current.style.setProperty('--hot', c || 'var(--c4)'); };
+  const lean = (e) => { const b = e.currentTarget, r = b.getBoundingClientRect(); b.style.setProperty('--x', ((e.clientX - r.x) / r.width - .5).toFixed(3)); b.style.setProperty('--y', ((e.clientY - r.y) / r.height - .5).toFixed(3)); };
   let n = 0;
   return (
-    <div className="start-menu" role="dialog" aria-label="Start" onKeyDown={key} data-out="">
+    <div className="start-menu" role="dialog" aria-label="Start" ref={root} onKeyDown={key} onMouseOver={warm} onFocus={warm} data-out="">
       <i className="o-light" aria-hidden><b /><b /><b /></i>
       <header data-out=""><div><time>{t.h}<i>:</i>{t.m}<small>{t.ap}</small></time><p>{longDate(now)}</p></div>
         <label className="l-bar"><Search size={20} aria-hidden /><input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type to find anything" aria-label="Search from Start" spellCheck={false} /></label>
         <div className="st-power">{power.map(([k, I, l]) => <button key={k} className={sure === k ? 'sure' : ''} aria-label={l} title={l} onClick={() => press(k)}><I size={19} strokeWidth={1.8} /><b>{sure === k ? 'Click again' : l}</b></button>)}</div></header>
       {q.trim() ? <div className="st-found l-list" role="listbox">{found.map((r, i) => <Found key={i + (r.path || r.name || r.type)} r={r} q={q} on={i === at} sure={sureCmd} onHover={() => at !== i && setAt(i)} onClick={() => act(r, q)} />)}</div>
         : <div className="st-body" data-out="">
-          <div className="st-pins" data-out="">{groups.map(([name, l]) => <section key={name}><h2>{name}</h2><div className="st-grid">{l.map((a) => <button key={a.id} className="st-app" style={{ '--c': a.color || 'var(--accent)', '--i': n++ }} title={a.name} onClick={() => call('openFound', { source: 'shortcut', id: a.id })}><AppArt app={a} size={64} /><span>{a.name}</span></button>)}</div></section>)}
+          <div className="st-nexus">
+            <button className="st-core" aria-label="Open Nexus" onClick={() => nexus()} onMouseMove={lean} onMouseLeave={(e) => { e.currentTarget.style.setProperty('--x', 0); e.currentTarget.style.setProperty('--y', 0); }}>
+              <span className="st-atom" aria-hidden><i /><i /><i /><Logo size={200} /></span><span className="st-word"><strong>Nexus</strong><small>Open your dashboard</small></span></button>
+            <div className="st-rooms">{ROOMS.map(([p, I, l]) => <button key={p} onClick={() => nexus(p)}><I size={20} strokeWidth={1.8} /><b>{l}</b></button>)}</div>
+          </div>
+          <div className="st-pins" data-out="">
+            <section className="st-now"><h2>Recent apps{recent?.length > 0 && <button className="st-clear" onClick={() => forget()}>Clear</button>}</h2>
+              {recent?.length > 0 && <div className="st-tiles" style={{ '--n': { 5: 5, 6: 3 }[recent.length] || 4 }}>{recent.slice(0, 8).map((a, i) => { const src = a.icon || a.auto; return <div key={a.key} className="st-tile" data-c={a.color || 'var(--accent)'} style={{ '--c': a.color || 'var(--accent)', '--i': i }}>
+                <button data-app={a.key} title={a.name} onClick={() => run(() => call('openRecent', a.key))}>{src && <img className="st-haze" src={iconUrl(src)} alt="" />}<AppArt app={a} size={56} /><span><b>{a.name}</b><small>{a.open ? <><i />Open now</> : ago(a.at)}</small></span></button>
+                <button className="st-x" tabIndex={-1} aria-label={`Take ${a.name} off this list`} title="Take off this list" onClick={() => forget(a.key)}><X size={14} /></button></div>; })}</div>}
+              {recent && !recent.length && <p className="none">Programs you use show up here, also the ones you open outside Nexus.</p>}</section>
+            {groups.map(([name, l]) => <section key={name}><h2>{name}</h2><div className="st-grid">{l.map((a) => <button key={a.id} className="st-app" data-c={a.color || 'var(--accent)'} style={{ '--c': a.color || 'var(--accent)', '--i': n++ }} title={a.name} onClick={() => call('openFound', { source: 'shortcut', id: a.id })}><AppArt app={a} size={62} /><span>{a.name}</span></button>)}</div></section>)}
             {!groups.length && <p className="none">Icons you add to Nexus show up here.</p>}
-            {state.recents.length > 0 && <section><h2>Opened lately</h2><div className="st-recent">{state.recents.slice(0, 8).map((r) => <button key={r.rel || r.path} title={r.name} onClick={() => run(async () => call('openFound', { path: r.path || await call('realPath', r.rel), kind: r.kind, name: r.name }))}><span className="kind"><KindIcon kind={r.kind} /></span><div><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{ago(r.at)}</small></div></button>)}</div></section>}</div>
-          <aside className="st-all"><h2>All programs{programs && <span className="count">{programs.length}</span>}</h2><div className="st-az"><div className="st-list" ref={rail}>{letters.map(([k, l]) => <section key={k} data-l={k}><h3>{k}</h3>{l.map((p) => <button key={p.path} onClick={() => call('openFound', { path: p.path, kind: 'app', name: p.name })}><Program path={p.path} name={p.name} size={30} /><b>{p.name}</b></button>)}</section>)}{programs && !programs.length && <p className="none">Nexus is still reading your programs.</p>}</div>
-            <nav aria-label="Letters">{letters.map(([k]) => <button key={k} aria-label={`Programs with ${k}`} onClick={() => rail.current.querySelector(`[data-l="${k}"]`)?.scrollIntoView({ behavior: 'smooth' })}>{k}</button>)}</nav></div></aside>
+            {lately.length > 0 && <section><h2>Opened lately</h2><div className="st-recent">{lately.map((r) => <button key={r.rel || r.path} title={r.name} onClick={() => run(async () => call('openFound', { path: r.path || await call('realPath', r.rel), kind: r.kind, name: r.name }))}>{r.rel && ['image', 'video'].includes(r.kind) ? <img className="st-pic" src={thumb(r)} alt="" /> : <span className="kind"><KindIcon kind={r.kind} /></span>}<div><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{ago(r.at)}</small></div></button>)}</div></section>}</div>
+          <aside className="st-all"><h2>All programs{programs && <span className="count">{programs.length}</span>}</h2><div className="st-az"><div className="st-list" ref={rail}>{letters.map(([k, l]) => <section key={k} data-l={k}><h3>{k}</h3>{l.map((p) => <button key={p.path} onClick={() => call('openFound', { path: p.path, kind: 'app', name: p.name })}><Program path={p.path} name={p.name} size={34} /><b>{p.name}</b></button>)}</section>)}{programs && !programs.length && <p className="none">Nexus is still reading your programs.</p>}</div>
+            {letters.length > 5 && <nav aria-label="Letters">{letters.map(([k]) => <button key={k} tabIndex={-1} aria-label={`Programs with ${k}`} onClick={() => rail.current.querySelector(`[data-l="${k}"]`)?.scrollIntoView({ behavior: 'smooth' })}>{k}</button>)}</nav>}</div></aside>
         </div>}
     </div>
   );

@@ -26,7 +26,7 @@ const DEFAULTS = {
     // freeze
     freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0, freezeAuto: false,
     // shortcuts and updates
-    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L', launcher: 'Alt+Space', clips: 'Control+Alt+V', switcher: '', space: 'Control+Alt+S' }, updateOnStart: false,
+    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L', launcher: 'Alt+Space', clips: 'Control+Alt+V', switcher: '', space: 'Control+Alt+S' }, keysRest: true, gameApps: [], updateOnStart: false,
   },
   pin: null, // { salt, hash } of the freeze passcode
   apps: [], // `page` is the id of the custom tab an icon lives on, or empty for Programs
@@ -47,6 +47,8 @@ const DEFAULTS = {
   notInAll: [], // folders that stay out of All pictures, but are still under Folders
   leftOut: [], // folders that never show up in Pictures or on the home page
   covers: {}, // thumbnails somebody chose: library path to file name in icons
+  usedApps: [], // programs used last, in Nexus or outside of it: { exe, at }
+  usedOff: {}, // programs taken off that list, and when
   recents: [], // { path, rel, name, kind, at }
   tasks: [],
   days: {}, // how many things were opened per day, for the weekly chart
@@ -108,6 +110,12 @@ class Store {
     this.onChange?.();
   }
 
+  /** Keeps something the interface does not show all the time, so nothing is drawn again. */
+  quietly(fn) {
+    fn(this.data);
+    this.timer ||= setTimeout(() => this.flush(), 2000);
+  }
+
   flush() {
     clearTimeout(this.timer);
     this.timer = null;
@@ -120,7 +128,7 @@ class Store {
 
   /** What the interface may see: everything except the passcode hash. */
   view() {
-    const { pin, clipPins, ...rest } = this.data;
+    const { pin, clipPins, usedApps, usedOff, ...rest } = this.data;
     return { ...rest, hasPin: !!pin };
   }
 }

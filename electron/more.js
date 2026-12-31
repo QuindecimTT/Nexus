@@ -4,7 +4,7 @@ const { app, BrowserWindow, screen, desktopCapturer, Notification, net, shell } 
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const { spawn } = require('child_process');
 const win32 = require('./win32'), keys = require('./keys'), helper = require('./helper'), sizes = require('./sizes');
-const { Clips } = require('./clips');
+const { Clips } = require('./clips'), used = require('./used');
 const { LOOK, lookOf } = require('./store');
 
 module.exports = (n) => {
@@ -69,7 +69,7 @@ module.exports = (n) => {
     if (k === 'start') { if (mode === 'start') hide(); else if (Date.now() - away > 250) show('start'); }
     if (k === 'tab') stepSwitcher(1); if (k === 'tabback') stepSwitcher(-1); if (k === 'tabend') commit(); if (k === 'tabcancel') { sw = null; hide(); }
   }
-  function listen() { const s = S(), on = n.desktop() && !!win32; keys.listen({ win: on && s.winKey, tab: on && s.altTab }, (k) => { if (!busy.game || k !== 'start') onKey(k); }); }
+  function listen() { const s = S(), on = n.desktop() && !!win32 && !rest; keys.listen({ win: on && s.winKey, tab: on && s.altTab }, (k) => { if (!busy.game || k !== 'start') onKey(k); }); }
   let rested = 0, lastCorner = '';
   function corners() {
     const s = S(); if (!n.desktop() || n.freeze.on || busy.game || !Object.values(s.hot).some(Boolean)) return;
@@ -86,6 +86,41 @@ module.exports = (n) => {
     const f = win32.fullScreen(), d = screen.getDisplayMatching(m.getBounds()), px = (r) => screen.dipToScreenRect(null, r), holds = (r) => { const o = px(r); return f && f.l <= o.x + 9 && f.t <= o.y + 9 && f.r >= o.x + o.width - 9 && f.b >= o.y + o.height - 9; };
     const now = { covered: !!holds(d.workArea), game: !!f && !f.max && screen.getAllDisplays().some((x) => holds(x.bounds)) };
     if (now.covered !== busy.covered) send(m, 'covered', now.covered); busy = now;
+  }
+
+  // ───────────── keys rest while a game is in front, so every key reaches it
+  let rest = false;
+  function checkGame(now) {
+    const s = S(); if (n.freeze.on) return;
+    let f = TEST && test().inFront, full = f?.full;
+    if (!f && win32) { f = win32.fullScreen(); full = !!f && !f.max && screen.getAllDisplays().some((d) => { const o = screen.dipToScreenRect(null, d.bounds); return f.l <= o.x + 2 && f.t <= o.y + 2 && f.r >= o.x + o.width - 2 && f.b >= o.y + o.height - 2; }); }
+    // Halfway through an Alt+Tab of Windows, its own switcher is in front. Wait until Alt is up before taking the keys back.
+    const next = !!s.keysRest && !!f && used.isGame(f.exe, full, s.gameApps); if (next === rest || (!next && !now && win32?.altDown())) return;
+    rest = next; n.registerKeys(); listen();
+  }
+
+  // ───────────── the programs used last
+  let front = null, frontExe = '';
+  /** Asks Windows which program is in use, and only looks further when that changed. */
+  function noteUse() {
+    if (n.freeze.on) return;
+    if (win32) { const id = win32.frontId(); if (id === front) return; front = id; }
+    const exe = n.openWindows().find((w) => w.front)?.exe || '', now = [frontExe, exe].filter((x, i, l) => x && l.indexOf(x) === i); if (exe === frontExe) return; frontExe = exe;
+    if (now.length) n.store.quietly((d) => { for (const x of now) if (used.counts(x, process.execPath)) d.usedApps = used.noted(d.usedApps, x); });
+  }
+  const files = new Map(), colors = new Map(), tick = () => new Promise(setImmediate);
+  /** Which file each installed program starts. Reading them takes a moment, so it is done in small steps and once. */
+  async function installed() {
+    const map = new Map(); let i = 0;
+    for (const p of n.api().programs()) {
+      if (!files.has(p.path)) { if (++i % 12 === 0) await tick(); files.set(p.path, n.starts({ target: p.path, args: '' })); }
+      const s = files.get(p.path), k = used.low(s.exe); if (/\.exe$/.test(k) && !s.args.trim() && !map.has(k)) map.set(k, p);
+    }
+    return map;
+  }
+  async function recentList(max = 12) {
+    const d = n.store.data;
+    return used.recentApps({ apps: d.apps, used: d.usedApps.filter((u) => fs.existsSync(u.exe)), off: d.usedOff, windows: n.openWindows(), starts: n.starts, programs: await installed(), max });
   }
 
   // ───────────── timers
@@ -133,6 +168,23 @@ module.exports = (n) => {
       if (h.source === 'task') return n.showMain({ page: 'home' });
       if (h.path && h.kind !== 'app') { const rel = n.lib().rel(h.path); if (rel !== null && ['folder', 'doc', 'image', 'video', 'audio'].includes(h.kind)) return n.showMain({ hit: { ...h, rel } }); }
       n.lower(); return n.api().openExternalPath(h.path);
+    },
+    recentApps: async () => Promise.all((await recentList()).map(async ({ app, exe = n.starts(app).exe, path: p, ...x }) => {
+      const auto = app ? app.auto : await n.shownIcon(exe).catch(() => null), pic = app?.icon || auto;
+      if (pic && !colors.has(pic)) colors.set(pic, n.iconColor(pic));
+      return { ...x, exe, icon: app?.icon || null, auto, zoom: app?.zoom || 1, color: app?.color || colors.get(pic) || null };
+    })),
+    /** Goes to the program when it is open, and starts it otherwise. */
+    openRecent: async (key) => {
+      const r = (await recentList(60)).find((x) => x.key === key); if (!r) throw new Error('That program is no longer there.');
+      hide(false); if (r.app) return n.api().launch(r.app.id);
+      if (r.open) return goTo(r.open);
+      n.lower(); await shell.openPath(r.path).then((bad) => { if (bad) throw new Error(bad); });
+    },
+    /** Takes one program off the list, or all of them. The programs themselves stay. */
+    forgetApp: async (key) => {
+      const l = (await recentList(60)).filter((x) => !key || x.key === key), at = Date.now();
+      n.store.quietly((d) => { if (!key) d.usedApps = []; const gone = new Set(l.map((x) => x.key)); d.usedOff = Object.fromEntries([...Object.entries(d.usedOff), ...[...gone].map((k) => [k, at])].slice(-80)); });
     },
     openPage: (route) => { hide(false); n.showMain(route); },
     programIcon: (p) => shownIcon(String(p)).catch(() => null),
@@ -206,9 +258,10 @@ module.exports = (n) => {
       helper.setup(dataDir('icons'));
       clips = new Clips({ dir: dataDir('clips'), pinned: n.store.data.clipPins, onChange: () => send(over, 'clips'), onPins: (l) => n.store.update((d) => { d.clipPins = l; }) });
       if (TEST) test().clips = clips; clips.tidy(); if (S().clips) clips.start();
-      create(); arm(); listen(); setInterval(corners, 90); setInterval(look, 1000);
+      create(); arm(); listen(); setInterval(corners, 90); setInterval(look, 1000); setInterval(noteUse, 1000); setInterval(checkGame, 300);
       if (TEST) Object.assign(test(), { onKey, corner, over: () => ({ mode, on: over.isVisible(), at: sw?.at }) });
     },
+    resting: () => rest, checkGame,
     clipsOn: (on) => (on ? clips.start() : clips.stop()),
     stop() { keys.stop(); helper.stop(); clips?.stop(); clips?.list.filter((c) => !c.pin && c.kind === 'image').forEach((c) => { for (const x of ['.png', '-s.png']) fs.rmSync(path.join(clips.dir, c.key + x), { force: true }); }); },
   };

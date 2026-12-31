@@ -6,7 +6,7 @@ if (process.parentPort) {
   const Hook = koffi.proto('intptr __stdcall NX_KeyHook(int code, uintptr wParam, void *lParam)');
   const SetHook = user32.func('void * __stdcall SetWindowsHookExW(int id, NX_KeyHook *fn, void *mod, uint32 thread)'), Unhook = user32.func('bool __stdcall UnhookWindowsHookEx(void *hook)'), Next = user32.func('intptr __stdcall CallNextHookEx(void *hook, int code, uintptr wParam, void *lParam)');
   const Press = user32.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr extra)'), Mod = kernel32.func('void * __stdcall GetModuleHandleW(void *name)');
-  const Wait = user32.func('uint32 __stdcall MsgWaitForMultipleObjects(uint32 n, void *h, bool all, uint32 ms, uint32 mask)'), Peek = user32.func('bool __stdcall PeekMessageW(void *msg, intptr h, uint32 a, uint32 b, uint32 remove)');
+  const Wait = user32.func('uint32 __stdcall MsgWaitForMultipleObjects(uint32 n, void *h, bool all, uint32 ms, uint32 mask)'), Peek = user32.func('bool __stdcall PeekMessageW(void *msg, intptr h, uint32 a, uint32 b, uint32 remove)'), Down = user32.func('int16 __stdcall GetAsyncKeyState(int vk)');
   const say = (what) => process.parentPort.postMessage(what), msg = Buffer.alloc(48);
   // A key nobody has, pressed before the Windows key or Alt comes up again. Windows then sees a combination, and does not open its own menu.
   const mask = () => { Press(0xe8, 0, 0, 0n); Press(0xe8, 0, 2, 0n); };
@@ -20,6 +20,8 @@ if (process.parentPort) {
         } else if (alone && !up) alone = 'used';
         if (k.vk === 0xa0 || k.vk === 0xa1) shift = !up;
         if (k.vk === 0xa4 || k.vk === 0x12) { alt = !up; if (up && tabbing) { tabbing = false; mask(); say('tabend'); } }
+        // Alt coming up can be missed, such as when a program run as administrator has the keyboard. Ask again, or Shift+Tab would look like Alt+Shift+Tab.
+        if (k.vk === 9 && alt && !(k.flags & 32) && Down(0x12) >= 0) { alt = false; tabbing = false; }
         if (k.vk === 9 && on.tab && (alt || k.flags & 32) && !alone) { if (!up) { tabbing = true; say(shift ? 'tabback' : 'tab'); } return 1; }
         if (k.vk === 27 && tabbing) { if (!up) { tabbing = false; mask(); say('tabcancel'); } return 1; }
       }

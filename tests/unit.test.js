@@ -237,3 +237,19 @@ test('the launcher calculates, converts and reads timers', async () => {
 test('spaces begin with how Nexus looks now', () => {
   const s = new Store(path.join(tmp(), 'x.json')); assert.equal(s.data.spaces.length, 4); assert.equal(s.data.spaces[0].id, s.data.space); assert.equal(s.data.spaces[1].look.scene !== s.data.settings.scene, true);
 });
+
+test('recent apps join what was opened in Nexus with what was used outside of it', () => {
+  const { recentApps, noted, counts } = require('../electron/used'), starts = (a) => ({ exe: a.target, args: '' });
+  const apps = [{ id: 'a', name: 'My Browser', target: 'C:\\B\\brave.exe', last: 10 }, { id: 'b', name: 'Never', target: 'C:\\N\\never.exe', last: 0 }];
+  let used = noted([], 'C:\\B\\brave.exe', 50); used = noted(used, 'C:\\P\\paint.exe', 40); used = noted(used, 'c:\\p\\PAINT.exe', 60); assert.equal(used.length, 2);
+  const programs = new Map([['c:\\p\\paint.exe', { name: 'Paint Studio', path: 'C:\\Paint.lnk' }]]), list = (off) => recentApps({ apps, used, off, starts, programs, windows: [{ id: '7', exe: 'C:\\B\\brave.exe' }] });
+  assert.deepEqual(list().map((x) => [x.name, x.at, x.open]), [['Paint Studio', 60, null], ['My Browser', 50, '7']]);
+  assert.deepEqual(list({ a: 50 }).map((x) => x.name), ['Paint Studio']);
+  assert.ok(counts('C:\\Windows\\explorer.exe')); for (const x of ['C:\\Windows\\System32\\ApplicationFrameHost.exe', 'C:\\Users\\x\\Nexus-Setup-2.0.0.exe', 'C:\\Users\\x\\AppData\\Local\\Temp\\a.exe', 'C:\\Nexus\\Nexus.exe']) assert.ok(!counts(x, 'C:\\Nexus\\Nexus.exe'), x);
+});
+
+test('games get every key, films and pages do not', () => {
+  const { isGame } = require('../electron/used');
+  for (const [exe, full, chosen] of [['D:\\SteamLibrary\\steamapps\\common\\Quest\\q.exe', false], ['C:\\Any\\thing.exe', true], ['C:\\Java\\javaw.exe', false, ['c:\\java\\JAVAW.exe']], ['', true]]) assert.ok(isGame(exe, full, chosen), exe);
+  for (const [exe, full] of [['C:\\B\\brave.exe', true], ['C:\\Word\\word.exe', false], ['C:\\Program Files (x86)\\Steam\\steam.exe', false], ['C:\\Windows\\explorer.exe', true], ['C:\\Program Files\\Epic Games\\Launcher\\Portal\\l.exe', false]]) assert.ok(!isGame(exe, full), exe);
+});

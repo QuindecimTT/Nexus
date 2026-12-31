@@ -106,12 +106,13 @@ if (process.platform === 'win32') {
       /** null without a battery. */
       battery() { const b = Buffer.alloc(12); if (!PowerNow(b) || b[1] & 128 || b[2] > 100) return null; const left = b.readUInt32LE(4); return { level: b[2] / 100, plugged: b[0] === 1, minutes: left < 0xffffffff ? Math.round(left / 60) : null }; },
       mouseDown: () => Key(1) < 0 || Key(2) < 0,
+      altDown: () => Key(0x12) < 0,
       frontId() { return String(Front()); },
       focus(id) { const h = BigInt(id); if (Alive(h)) front(h); },
       /** Whether the window in use covers a whole screen by itself, such as a game or a video. */
       fullScreen() {
         const h = BigInt(Front()), r = {}, four = Buffer.alloc(4); if (!h || SHELL.has(wide((b, n) => Class(h, b, n)))) return null; Pid(h, four); if (four.readUInt32LE() === process.pid) return null;
-        return Rect(h, r) ? { ...r, max: Zoomed(h) } : null;
+        return Rect(h, r) ? { ...r, max: Zoomed(h), exe: exeOf(four.readUInt32LE()) } : null;
       },
       /** Put a window at a place on the screen, in real pixels. The frame Windows draws has see-through edges, which are allowed for. */
       place(id, to) {

@@ -54,8 +54,21 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
     await open('launcher'); await box.fill('gaming'); await o.locator('.fnd', { hasText: 'Gaming space' }).waitFor(); await o.locator('.fnd', { hasText: 'Gaming space' }).click(); await until(async () => { const s = await state(); return s.spaces.find((x) => x.id === s.space).name === 'Gaming'; }); await call('nextSpace', -1); await call('nextSpace', -1); await sleep(300);
   });
   await step('start shows everything, and searches', async () => {
-    await open('start'); await o.locator('.st-app', { hasText: 'Voxel' }).waitFor(); await o.locator('.st-list button', { hasText: 'Sword of Ages' }).waitFor(); await sleep(700); await shot('70-start', o); await o.getByRole('textbox', { name: 'Search from Start' }).fill('harbor'); await o.locator('.fnd', { hasText: 'Harbor' }).first().waitFor(); await shot('71-start-search', o); await o.getByRole('textbox', { name: 'Search from Start' }).fill('');
-    await o.getByRole('button', { name: 'Shut down' }).click(); assert.notEqual(await T(() => global.nexusTest.power), 'off'); await shut();
+    // Two programs opened from Nexus, and two that were only used outside of it.
+    const ids = (await state()).apps; for (const x of ['Studio', 'Voxel', 'Orbit']) await call('launch', ids.find((a) => a.name === x).id).catch(() => {});
+    const use = async (x, i) => { await T((_, w) => { global.nexusTest.windows = [w]; }, { id: String(900 + i), title: x, exe: src(x + '.exe'), front: true, min: false }); await until(async () => (await call('recentApps'))[0]?.name === x); };
+    fs.copyFileSync(src('Writer.exe'), src('Painter.exe')); await use('Ember', 0); await use('Painter', 1);
+    await open('start'); const tile = (n) => o.locator('.st-tile', { hasText: n }); await tile('Painter').getByText('Open now').waitFor(); assert.match(await o.locator('.st-tile').nth(1).innerText(), /Ember/); await o.locator('.st-app', { hasText: 'Voxel' }).waitFor(); await o.locator('.st-list button', { hasText: 'Sword of Ages' }).waitFor(); await sleep(700); await shot('70-start', o);
+    await tile('Painter').hover(); await tile('Painter').getByRole('button', { name: 'Take Painter off this list' }).click(); await tile('Painter').waitFor({ state: 'detached' }); await tile('Ember').waitFor();
+    await o.getByRole('textbox', { name: 'Search from Start' }).press('ArrowDown'); assert.equal(await o.evaluate(() => document.activeElement.getAttribute('aria-label')), 'Open Nexus'); await o.keyboard.press('ArrowRight'); assert.ok(await o.evaluate(() => !!document.activeElement.closest('.st-pins'))); await o.getByRole('textbox', { name: 'Search from Start' }).fill('harbor'); await o.locator('.fnd', { hasText: 'Harbor' }).first().waitFor(); await shot('71-start-search', o); await o.getByRole('textbox', { name: 'Search from Start' }).fill('');
+    await o.getByRole('button', { name: 'Shut down' }).click(); assert.notEqual(await T(() => global.nexusTest.power), 'off');
+    await p.evaluate(() => window.nexus.call('state')); await rail('Settings'); await o.getByRole('button', { name: 'Open Nexus' }).click(); await until(async () => !(await T(() => global.nexusTest.over())).mode); await p.locator('.spaces').waitFor(); await T(() => { global.nexusTest.windows = []; });
+  });
+  await step('keys rest while a game is in front', async () => {
+    const held = () => T(({ globalShortcut }) => globalShortcut.isRegistered('Control+Alt+V')), front = (f) => T((_, f) => { global.nexusTest.inFront = f; }, f); await until(held);
+    await front({ exe: 'D:\\SteamLibrary\\steamapps\\common\\Quest\\quest.exe', full: false }); await until(async () => !(await held())); await front({ exe: 'C:\\B\\brave.exe', full: true }); await until(held);
+    await rail('Settings'); await p.getByRole('tab', { name: 'Shortcuts' }).or(p.getByRole('button', { name: 'Shortcuts' })).first().click(); await p.locator('.game-list button', { hasText: 'Ember' }).click(); await until(async () => (await state()).settings.gameApps.length === 1); await sleep(300); await p.locator('.game-list').scrollIntoViewIfNeeded(); await shot('75-games');
+    await front({ exe: src('Ember.exe'), full: false }); await until(async () => !(await held())); await call('settings', { keysRest: false }); await until(held); await call('settings', { keysRest: true, gameApps: [] }); await front(null); await until(held);
   });
   if (!WIN) await step('windows stand in an orbit and are dropped on a layout', async () => {
     const pics = ['Harbor.jpg', 'broadsword concept.png', 'icons/Voxel.png'].map((f) => `data:image/${f.endsWith('jpg') ? 'jpeg' : 'png'};base64,` + fs.readFileSync(src(f)).toString('base64'));
