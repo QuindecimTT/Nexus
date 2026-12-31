@@ -39,58 +39,81 @@ void main() {
     float z = h(id + k * 17.); if (z > .8) { vec2 at = vec2(h(id + 3.1), h(id + 9.7)) * .7 + .15; float d = length(fract(g) - at), tw = .5 + .5 * sin(T * (.5 + z) + z * 90.); c += mix(vec3(1.), C[i], .55) * tw * (.05 + .05 * k) * smoothstep(.045 + .02 * k, 0., d); }
   }
   if (B > .001) { float w = length(o) - (1. - B) * 1.5; c += wheel(atan(o.y, o.x) / 6.2832 + T * .05) * B * (.9 * exp(-abs(w) * 16.) + .25 * exp(-abs(w) * 4.)); }
-  if (O.w > .001) {
-    vec2 d = (gl_FragCoord.xy - O.xy) / O.z; float r = length(d), a = atan(d.y, d.x);
-    c *= 1. - .72 * O.w * smoothstep(1.12, .55, r);
+  if (O.w > .001) c *= 1. - .72 * O.w * smoothstep(1.12, .55, length((gl_FragCoord.xy - O.xy) / O.z));
+  c = 1. - exp(-c * 1.35 * G);
+  c += vec3(.014, .018, .028) + (h(gl_FragCoord.xy + fract(T)) - .5) / 160.;
+  gl_FragColor = vec4(c, 1.);
+}`;
+// The soft background is drawn small and stretched. The rings are thin, so they are added at every pixel the screen has.
+// Adding light the way a screen blend does gives the same colors as drawing both at once.
+const RINGS = `precision highp float;
+uniform sampler2D S; uniform vec2 R; uniform float T, G; uniform vec3 C[4]; uniform vec4 O;
+float h(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec3 wheel(float a) { a = fract(a) * 4.; vec3 c = mix(C[0], C[1], smoothstep(0., 1., a)); c = mix(c, C[2], smoothstep(1., 2., a)); c = mix(c, C[3], smoothstep(2., 3., a)); return mix(c, C[0], smoothstep(3., 4., a)); }
+void main() {
+  vec3 b = texture2D(S, gl_FragCoord.xy / R).rgb, c = vec3(0.);
+  vec2 d = (gl_FragCoord.xy - O.xy) / O.z; float r = length(d);
+  if (O.w > .001 && r < 1.8) {
+    float a = atan(d.y, d.x);
     for (int i = 0; i < 3; i++) {
       float k = float(i);
       float e = 1. + .028 * sin(a * (2. + k) + T * (.42 + k * .13) + k * 2.1) + .016 * sin(a * (5. - k) - T * .5 + k);
       float g = abs(r - e), pulse = .55 + .45 * sin(a * 1. + T * (.5 + k * .22) + k * 2.);
-      c += wheel(a / 6.2832 + T * .02 + k * .3) * O.w * pulse * (.0042 / (g + .0042) * .95 + .2 * exp(-g * 11.));
+      c += wheel(a / 6.2832 + T * .02 + k * .3) * O.w * pulse * (.0042 / (g + .0042) * .95 + .2 * exp(-g * 11.)) * smoothstep(1.8, 1.4, r);
     }
   }
-  c = 1. - exp(-c * 1.35 * G);
-  c += vec3(.014, .018, .028) + (h(gl_FragCoord.xy + fract(T)) - .5) / 160.;
-  gl_FragColor = vec4(c, 1.);
+  c = 1. - (1. - b) * exp(-c * 1.35 * G);
+  gl_FragColor = vec4(c + (h(gl_FragCoord.xy + fract(T)) - .5) / 200., 1.);
 }`;
 
 function start(canvas, get) {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'low-power' });
   if (!gl) return null;
-  const pr = gl.createProgram();
-  for (const [type, text] of [[gl.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0, 1); }'], [gl.FRAGMENT_SHADER, FRAG]]) { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(pr, s); }
-  gl.linkProgram(pr);
-  if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('background: ' + gl.getAttachedShaders(pr).map((s) => gl.getShaderInfoLog(s)).join(' ')); return null; }
-  gl.useProgram(pr);
+  const make = (frag, names) => {
+    const pr = gl.createProgram();
+    for (const [type, text] of [[gl.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0, 1); }'], [gl.FRAGMENT_SHADER, frag]]) { const s = gl.createShader(type); gl.shaderSource(s, text); gl.compileShader(s); gl.attachShader(pr, s); }
+    gl.bindAttribLocation(pr, 0, 'a'); gl.linkProgram(pr);
+    if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('background: ' + gl.getAttachedShaders(pr).map((s) => gl.getShaderInfoLog(s)).join(' ')); return null; }
+    return { pr, u: Object.fromEntries(names.map((k) => [k, gl.getUniformLocation(pr, k)])) };
+  };
+  const soft = make(FRAG, ['R', 'T', 'G', 'C', 'O', 'M', 'B']), sharp = soft && make(RINGS, ['S', 'R', 'T', 'G', 'C', 'O']);
+  if (!sharp) return null;
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
-  gl.enableVertexAttribArray(0); gl.bindAttribLocation(pr, 0, 'a'); gl.vertexAttribPointer(gl.getAttribLocation(pr, 'a'), 2, gl.FLOAT, false, 0, 0);
-  const u = Object.fromEntries(['R', 'T', 'G', 'C', 'O', 'M', 'B'].map((k) => [k, gl.getUniformLocation(pr, k)]));
-  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = .7, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null, mix = null, look = [0, 0];
+  gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+  const tex = gl.createTexture(), small = gl.createFramebuffer(); let sw = 0, sh = 0;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = .7, fine = 1, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null, mix = null, look = [0, 0];
   const loop = (now) => {
     raf = requestAnimationFrame(loop);
     if (stage.covered) { last = now; return; }
     const { colors, motion, glow, depth } = get(), still = motion === 'off';
     const step = now - last; last = now;
-    // Slow graphics get a coarser picture first, then fewer frames.
-    if (!still && step < 2500) { slow += step; if (++count >= 24 || (count >= 5 && slow > 900)) { const avg = slow / count; slow = count = 0; if (avg > 26 && !gap) { if (scale > .3) scale *= avg > 90 ? .5 : .72; else gap = avg * 5; } } }
+    // Slow graphics get a coarser background first, then coarser rings, then fewer frames.
+    if (!still && step < 2500) { slow += step; if (++count >= 24 || (count >= 5 && slow > 900)) { const avg = slow / count; slow = count = 0; if (avg > 26 && !gap) { if (scale > .3) scale *= avg > 90 ? .5 : .72; else if (fine > .5) fine *= .7; else gap = avg * 5; } } }
     if (now - drawn < (gap || (motion === 'calm' ? 40 : 15))) return;
     const dt = Math.min(.1, (now - drawn) / 1000); drawn = now;
-    const W = innerWidth, H = innerHeight, w = Math.round(W * scale), h = Math.round(H * scale), to = stage.ring;
+    const W = innerWidth, H = innerHeight, w = Math.round(W * scale), h = Math.round(H * scale), px = devicePixelRatio * fine, fw = Math.round(W * px), fh = Math.round(H * px), to = stage.ring;
     if (to) { if (ring[3] < .02) ring = [to.x, to.y, to.r, ring[3]]; for (const [i, v] of [to.x, to.y, to.r].entries()) ring[i] += (v - ring[i]) * Math.min(1, dt * 9); }
     ring[3] = still ? +!!to : ring[3] + ((to ? 1 : 0) - ring[3]) * Math.min(1, dt * 4);
     const want = (stage.tint || colors).flatMap((c) => [1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) / 255) ** 1.4)), k = still || !mix ? 1 : Math.min(1, dt * 2.6);
     mix = mix ? mix.map((v, i) => v + (want[i] - v) * k) : want;
     for (const [i, v] of [mouse.x, -mouse.y].entries()) look[i] += ((still || !depth ? 0 : v) - look[i]) * Math.min(1, dt * 3.5);
     const wave = still ? 0 : Math.max(0, 1 - (now - stage.at) / 1500) ** 1.6;
-    const sig = [w, h, mix, glow, ring.map((v) => v.toFixed(2))].join();
+    const sig = [w, h, fw, fh, mix, glow, ring.map((v) => v.toFixed(2))].join();
     if (still && sig === shown) return;
     shown = sig;
-    if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; gl.viewport(0, 0, w, h); }
+    if (canvas.width !== fw || canvas.height !== fh) { canvas.width = fw; canvas.height = fh; }
+    if (sw !== w || sh !== h) { sw = w; sh = h; gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null); gl.bindFramebuffer(gl.FRAMEBUFFER, small); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0); }
     if (!still) time += dt * (motion === 'calm' ? .4 : 1);
-    gl.uniform2f(u.R, w, h); gl.uniform1f(u.T, time); gl.uniform1f(u.G, glow);
-    gl.uniform3fv(u.C, mix); gl.uniform2f(u.M, look[0], look[1]); gl.uniform1f(u.B, wave);
-    gl.uniform4f(u.O, ring[0] * scale, h - ring[1] * scale, ring[2] * scale, ring[3]);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const draw = ({ pr, u }, into, w, h, k) => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.viewport(0, 0, w, h); gl.useProgram(pr);
+      gl.uniform2f(u.R, w, h); gl.uniform1f(u.T, time); gl.uniform1f(u.G, glow); gl.uniform3fv(u.C, mix);
+      gl.uniform4f(u.O, ring[0] * k, h - ring[1] * k, ring[2] * k, ring[3]);
+      if (u.M) { gl.uniform2f(u.M, look[0], look[1]); gl.uniform1f(u.B, wave); }
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    };
+    draw(soft, small, w, h, scale); draw(sharp, null, fw, fh, px);
   };
   raf = requestAnimationFrame(loop);
   return () => { cancelAnimationFrame(raf); gl.getExtension('WEBGL_lose_context')?.loseContext(); };

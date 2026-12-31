@@ -106,4 +106,4 @@ Windows does not let other programs replace these, so Nexus opens the Windows ve
 
 Nexus checks that its windows are really being drawn after the monitor slept, the computer was unlocked, a Freeze ended or the graphics driver restarted. A window that is not gets repaired, or made again with your typing saved first.
 
-If something still looks wrong, right-click the Nexus icon near the clock and choose **Redraw Nexus**. What happened is noted in `display.log`, in the folder `%APPDATA%\Nexus`, without anything personal.
+If something still looks wrong, right-click the Nexus icon near the clock and choose **Redraw Nexus**. What happened is noted in `display.log`, in the folder `%APPDATA%\Nexus Dashboard`, without anything personal.
