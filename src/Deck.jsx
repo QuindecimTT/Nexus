@@ -8,6 +8,7 @@ import { Media, PowerRow, Spark, WindowActs, WindowArt, pct, useSystem, useWindo
 import { Search } from './Search.jsx';
 import { MenuAt, useDrop } from './ui.jsx';
 import { Tray, TrayStart } from './Tray.jsx';
+import { PlayingCard } from './Playing.jsx';
 import { Calendar, Recent, Spotlight, Tasks, Week, greeting } from './Home.jsx';
 
 /** Rings of light around the atom. Each one fills with something about the computer. */
@@ -97,11 +98,11 @@ function Desk() {
 }
 
 function Controls() {
-  const { run, toast } = useNexus();
+  const { state, run, toast } = useNexus();
   const tool = (k) => () => run(() => call('windowsTool', k));
   return (
     <section className="card controls"><header><h2>Quick controls</h2></header>
-      <Media onError={(e) => toast(e.message, true)} /><PowerRow />
+      <Media sound={state.settings.home.playing} onError={(e) => toast(e.message, true)} /><PowerRow />
       <div className="tools"><button className="pillb" onClick={tool('taskmgr')}><Activity size={15} />Task Manager</button><button className="pillb" onClick={tool('settings')}><Settings2 size={15} />Windows settings</button></div>
     </section>
   );
@@ -119,7 +120,7 @@ export default function Deck() {
   const { state } = useNexus(), h = state.settings.home, [open, act] = useOpen(h.launch || h.openBar);
   const rows = [
     ['top', [['hero', true, <Hero />], ['spot', h.spotlight, <Spotlight />], ['cal', h.calendar, <Calendar />]]],
-    ['mid', [['launch', h.launch, <Launch open={open} />], ['ctl', h.controls, <Controls />], ['tasks', h.tasks, <Tasks />]]],
+    ['mid', [['launch', h.launch, <Launch open={open} />], ['playing', h.playing, <PlayingCard />], ['ctl', h.controls, <Controls />], ['tasks', h.tasks, <Tasks />]]],
     ['low', [['desk', h.desk, <Desk />], ['recent', h.recent, <Recent card />], ['note', h.note, <Note />], ['week', h.week, <Week />]]],
   ];
   return <div className="deck">{rows.map(([name, cards]) => { const on = cards.filter((c) => c[1]); return <Fragment key={name}>{on.length > 0 && <div className={'deck-row ' + name}>{on.map(([k, , el]) => <div key={k} className={'slot s-' + k}>{el}</div>)}</div>}{name === 'top' && (h.openBar || h.tray) && <OpenBar open={open} act={act} />}</Fragment>; })}</div>;

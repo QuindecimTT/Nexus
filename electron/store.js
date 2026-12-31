@@ -9,7 +9,7 @@ const DEFAULTS = {
     name: '', clock24: false, seconds: false, startIn: 'dashboard', startPage: 'home', launchAtLogin: false, bootAs: 'sidebar', desktopMode: false, clickRaises: false, hideTaskbar: false,
     onClose: 'quit', afterLaunch: 'stay', confirmDelete: true,
     // look
-    scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45, palette: '', autoColor: true, musicGlow: true, depth: true,
+    theme: 'nexus', plainLook: '', scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45, palette: '', autoColor: true, musicGlow: true, depth: true,
     // instead of Windows, while Nexus is the desktop
     winKey: true, altTab: true, tabStays: true, ownNotices: true, clips: true, hot: { tl: 'switcher', tr: '', bl: 'start', br: 'desktop' }, units: 'auto',
     // home page
@@ -57,7 +57,7 @@ const DEFAULTS = {
 };
 
 /** What a space remembers. */
-const LOOK = ['scene', 'accent', 'accentCustom', 'wallpaper', 'dim', 'palette', 'autoColor', 'glow', 'home'];
+const LOOK = ['theme', 'plainLook', 'scene', 'accent', 'accentCustom', 'wallpaper', 'dim', 'palette', 'autoColor', 'glow', 'home'];
 const lookOf = (s) => structuredClone(Object.fromEntries(LOOK.map((k) => [k, s[k]])));
 /** The spaces to begin with. The first is how Nexus looks now, and the others only differ in color. */
 function firstSpaces(settings) {

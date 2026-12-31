@@ -5,6 +5,8 @@ import { AppArt, KIND, KindIcon, ago, bytes, call, docTitle, full, longDate, thu
 import { useAppMenu } from './Apps.jsx';
 import { Art, Still } from './Moving.jsx';
 import { MenuAt, Pick } from './ui.jsx';
+import { Ornament } from './Ornament.jsx';
+import { themeOf } from './theme.js';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
 import { spaceApps, spaceNow } from './Spaces.jsx';
@@ -89,6 +91,7 @@ function Orbit() {
           <g key={i} className="ring"><path d={d} stroke="url(#ring)" fill="none" />
             {s.motion !== 'off' && [0, .5].map((o) => <circle key={o} r={i ? 2.4 : 3} className="mote" style={{ fill: `var(--c${i * 2 + (o ? 2 : 1)})`, color: `var(--c${i * 2 + (o ? 2 : 1)})` }}><animateMotion dur={`${46 + i * 22}s`} begin={`${-o * (46 + i * 22)}s`} repeatCount="indefinite" path={d} keyPoints={i % 2 ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle>)}</g>); })}
       </svg>}
+      {box && <Ornament theme={themeOf(s)} x={W / 2} y={H / 2} r={Math.min(H * .41, W * .3)} hour={now.getHours() + now.getMinutes() / 60} />}
       <div className="core">
         {s.home.greeting && <p className="greet">{greeting(now.getHours())}{s.name ? `, ${s.name}` : ''}{now.getHours() < 5 ? '?' : ''}</p>}
         <time className="clock">{h}<i>:</i>{m}{(ap || s.seconds) && <small>{s.seconds && <span>{sec}</span>}{ap}</small>}</time>

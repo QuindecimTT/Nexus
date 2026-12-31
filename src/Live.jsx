@@ -47,12 +47,14 @@ export function WindowActs({ win, act }) {
 }
 
 /** Windows has one button for play and pause and does not say which it will be, so this only remembers what was pressed. */
-export function Media({ onError = () => {}, slim }) {
+export function Media({ onError = () => {}, slim, sound }) {
   const [on, set] = useState(false), [, bump] = useReducer((n) => n + 1, 0);
   const tap = (k) => { call('media', k).catch(onError); if (k === 'play') set(!on); bump(); };
   const B = ({ k, t, I, big }) => <button className={big ? 'big' : ''} aria-label={t} title={t} onClick={() => tap(k)}><I size={big ? 19 : 17} strokeWidth={1.9} fill={big ? 'currentColor' : 'none'} /></button>;
   if (slim) return <button className="play-one" aria-label="Play or pause" onClick={() => tap('play')}>{on ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor" />}</button>;
-  return <div className="media"><div>{B({ k: 'prev', t: 'Previous track', I: SkipBack })}{B({ k: 'play', t: 'Play or pause', I: on ? Pause : Play, big: true })}{B({ k: 'next', t: 'Next track', I: SkipForward })}</div><div>{B({ k: 'mute', t: 'Mute', I: VolumeX })}{B({ k: 'down', t: 'Quieter', I: Volume1 })}{B({ k: 'up', t: 'Louder', I: Volume2 })}</div></div>;
+  const vol = <div>{B({ k: 'mute', t: 'Mute', I: VolumeX })}{B({ k: 'down', t: 'Quieter', I: Volume1 })}{B({ k: 'up', t: 'Louder', I: Volume2 })}</div>;
+  if (sound) return <div className="media sound"><b>Sound</b>{vol}</div>;
+  return <div className="media"><div>{B({ k: 'prev', t: 'Previous track', I: SkipBack })}{B({ k: 'play', t: 'Play or pause', I: on ? Pause : Play, big: true })}{B({ k: 'next', t: 'Next track', I: SkipForward })}</div>{vol}</div>;
 }
 
 const POWER = { lock: ['Lock', Lock], sleep: ['Sleep', Moon], restart: ['Restart', RotateCcw, 'Restart the computer?'], off: ['Shut down', Power, 'Shut down the computer?'] };

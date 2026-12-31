@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { sceneOf } from './theme.js';
+import { sceneOf, themeOf } from './theme.js';
+import { WORLDS } from './worlds.js';
 
 /**
  * What the rest of the page tells the background. `ring` is where the neon rings go: { x, y, r } in page pixels, or null for none.
@@ -66,7 +67,7 @@ void main() {
   gl_FragColor = vec4(c + (h(gl_FragCoord.xy + fract(T)) - .5) / 200., 1.);
 }`;
 
-function start(canvas, get) {
+function start(canvas, get, world) {
   const gl = canvas.getContext('webgl', { alpha: false, antialias: false, powerPreference: 'low-power' });
   if (!gl) return null;
   const make = (frag, names) => {
@@ -76,14 +77,14 @@ function start(canvas, get) {
     if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) { console.error('background: ' + gl.getAttachedShaders(pr).map((s) => gl.getShaderInfoLog(s)).join(' ')); return null; }
     return { pr, u: Object.fromEntries(names.map((k) => [k, gl.getUniformLocation(pr, k)])) };
   };
-  const soft = make(FRAG, ['R', 'T', 'G', 'C', 'O', 'M', 'B']), sharp = soft && make(RINGS, ['S', 'R', 'T', 'G', 'C', 'O']);
+  const [place, neon] = WORLDS[world] || [FRAG, 1], soft = make(place, ['R', 'T', 'G', 'C', 'O', 'M', 'B']), sharp = soft && make(RINGS, ['S', 'R', 'T', 'G', 'C', 'O']);
   if (!sharp) return null;
   gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
   gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
   const tex = gl.createTexture(), small = gl.createFramebuffer(); let sw = 0, sh = 0;
   gl.bindTexture(gl.TEXTURE_2D, tex);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = .7, fine = 1, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null, mix = null, look = [0, 0];
+  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = world ? Math.min(1.3, devicePixelRatio) : .7, fine = 1, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null, mix = null, look = [0, 0];
   const loop = (now) => {
     raf = requestAnimationFrame(loop);
     if (stage.covered) { last = now; return; }
@@ -91,7 +92,7 @@ function start(canvas, get) {
     const step = now - last; last = now;
     // Slow graphics get a coarser background first, then coarser rings, then fewer frames.
     if (!still && step < 2500) { slow += step; if (++count >= 24 || (count >= 5 && slow > 900)) { const avg = slow / count; slow = count = 0; if (avg > 26 && !gap) { if (scale > .3) scale *= avg > 90 ? .5 : .72; else if (fine > .5) fine *= .7; else gap = avg * 5; } } }
-    if (now - drawn < (gap || (motion === 'calm' ? 40 : 15))) return;
+    if (now - drawn < (gap || (motion === 'calm' ? 40 : world ? 28 : 15))) return;
     const dt = Math.min(.1, (now - drawn) / 1000); drawn = now;
     const W = innerWidth, H = innerHeight, w = Math.round(W * scale), h = Math.round(H * scale), px = devicePixelRatio * fine, fw = Math.round(W * px), fh = Math.round(H * px), to = stage.ring;
     if (to) { if (ring[3] < .02) ring = [to.x, to.y, to.r, ring[3]]; for (const [i, v] of [to.x, to.y, to.r].entries()) ring[i] += (v - ring[i]) * Math.min(1, dt * 9); }
@@ -109,7 +110,7 @@ function start(canvas, get) {
     const draw = ({ pr, u }, into, w, h, k) => {
       gl.bindFramebuffer(gl.FRAMEBUFFER, into); gl.viewport(0, 0, w, h); gl.useProgram(pr);
       gl.uniform2f(u.R, w, h); gl.uniform1f(u.T, time); gl.uniform1f(u.G, glow); gl.uniform3fv(u.C, mix);
-      gl.uniform4f(u.O, ring[0] * k, h - ring[1] * k, ring[2] * k, ring[3]);
+      gl.uniform4f(u.O, ring[0] * k, h - ring[1] * k, ring[2] * k, u.S && !neon ? 0 : ring[3]);
       if (u.M) { gl.uniform2f(u.M, look[0], look[1]); gl.uniform1f(u.B, wave); }
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     };
@@ -133,14 +134,14 @@ function Wall({ s, still }) {
 
 export function Backdrop({ settings: s }) {
   const ref = useRef(), now = useRef();
-  const [plain, setPlain] = useState(false), [turn, setTurn] = useState(0);
+  const [plain, setPlain] = useState(false), [turn, setTurn] = useState(0), theme = themeOf(s);
   const motion = s.motion === 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'calm' : s.motion;
   now.current = { colors: sceneOf(s), motion, glow: s.glow, depth: s.depth };
-  useEffect(() => { if (s.wallpaper || plain) return; const c = ref.current, stop = start(c, () => now.current); if (!stop) { setPlain(true); return; }
+  useEffect(() => { if (s.wallpaper || plain) return; const c = ref.current, stop = start(c, () => now.current, WORLDS[theme] && theme); if (!stop) { setPlain(true); return; }
     // The graphics card can forget everything, for example after a driver restarts. A new canvas then takes over.
     let t; const lost = () => { stop(); t = setTimeout(() => (turn < 8 ? setTurn(turn + 1) : setPlain(true)), 800); };
     c.addEventListener('webglcontextlost', lost, { once: true });
-    return () => { clearTimeout(t); c.removeEventListener('webglcontextlost', lost); stop(); }; }, [!!s.wallpaper, plain, turn]);
+    return () => { clearTimeout(t); c.removeEventListener('webglcontextlost', lost); stop(); }; }, [!!s.wallpaper, plain, turn, theme]);
   if (s.wallpaper) return <Wall s={s} still={motion === 'off'} />;
-  return plain ? <div className="aurora"><i /><i /><i /><i /></div> : <canvas className="scene" key={turn} ref={ref} aria-hidden />;
+  return plain ? <div className="aurora"><i /><i /><i /><i /></div> : <canvas className="scene" key={theme + turn} ref={ref} aria-hidden />;
 }
