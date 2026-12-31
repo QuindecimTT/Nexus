@@ -10,7 +10,7 @@ const { Store, DEFAULTS, mergeSettings, mergeTabs } = require('./store');
 const web = require('./web');
 const { Library, kindOf, extOf, safeName, uniquePath, docHtml } = require('./library');
 const { SearchIndex } = require('./search');
-const { windowOf } = require('./match');
+const { windowOf } = require('./match'), winsearch = require('./winsearch'), { isShell } = winsearch;
 const { Updater, openSetup, PAGE } = require('./updates');
 const win32 = require('./win32');
 const bar = require('./taskbar');
@@ -157,7 +157,7 @@ function freezeWhenIdle() {
 
 app.on('second-instance', () => { if (!freeze.on && mainWin && !mainWin.isDestroyed()) showMain(); });
 app.on('window-all-closed', () => app.quit());
-app.on('will-quit', () => { more?.stop(); bar.stop(); pictures.stop(); globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
+app.on('will-quit', () => { more?.stop(); winsearch.stop(); bar.stop(); pictures.stop(); globalShortcut.unregisterAll(); if (store) taskbar(true); if (store?.timer) store.flush(); });
 app.on('before-quit', (e) => { if (freeze.on && !freeze.sessionEnding) e.preventDefault(); else quitting = true; });
 
 const webPreferences = { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, nodeIntegration: false };
@@ -648,10 +648,19 @@ function startMenus() {
   if (process.platform !== 'win32') return [];
   return [path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft\\Windows\\Start Menu\\Programs'), path.join(app.getPath('appData'), 'Microsoft\\Windows\\Start Menu\\Programs')];
 }
+const programs = new SearchIndex(); let readAt = 0;
+/** Every installed program. Windows is asked again when Start opens, so something new is there without a restart. */
+async function readPrograms(late = 0) {
+  if (Date.now() - readAt < late) return; readAt = Date.now(); const was = programs.entries.length ? programs.entries.map((e) => e.path).join() : '', store = programs.entries.filter((e) => isShell(e.path));
+  const fresh = new SearchIndex(); if (!(await fresh.build(startMenus().map((root) => ({ root, source: 'programs' })), { content: false }))) return;
+  const own = fresh.entries, set = (more) => { programs.entries = [...own, ...more]; if (programs.entries.map((e) => e.path).join() !== was) broadcast('programs'); }; if (!programs.entries.length) set(store);
+  const all = TEST && global.nexusTest.store ? global.nexusTest.store : win32 ? await winsearch.ask('apps').catch((e) => { console.error('programs:', e.message); return null; }) : [];
+  set(all ? winsearch.storeApps(all, own.map((e) => e.name)) : store);
+}
 function reindex() {
+  readPrograms().catch(console.error);
   index.build([
     { root: lib.root, source: 'library' },
-    ...startMenus().map((root) => ({ root, source: 'programs' })),
     ...store.data.settings.searchFolders.map((root) => ({ root, source: 'computer' })),
     ...store.data.links.map((l) => ({ root: l.path, source: 'computer' })),
     ...store.data.synced.map((s) => ({ root: s.path, source: 'computer' })),
@@ -667,6 +676,7 @@ const toImage = (p) => (!p ? null : p.png ? nativeImage.createFromBuffer(p.png) 
 
 async function findIcon(target) {
   if (isUrl(target)) return null;
+  if (isShell(target)) { if (!win32) return null; const f = path.join(app.getPath('temp'), `nexus-icon-${id()}.png`); try { return (await winsearch.ask('icon', target, f)) ? nativeImage.createFromBuffer(await fsp.readFile(f)) : null; } finally { fsp.rm(f, { force: true }).catch(() => {}); } }
   let src = target, img = null;
   if (process.platform === 'win32' && /\.lnk$/i.test(target)) {
     try {
@@ -760,6 +770,7 @@ async function open(target, args = '') {
   if (desktop() && raised) { raised = false; win32?.bottom(mainWin); } // what opens belongs in front, even if it is slow to ask for the keyboard
   if (/^https?:\/\//i.test(target)) return openWeb(target);
   if (isUrl(target)) return shell.openExternal(target);
+  if (isShell(target)) { if (TEST) global.nexusTest.started = target; if (win32) spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'explorer.exe'), [target], { detached: true, stdio: 'ignore' }).on('error', () => {}).unref(); return; }
   if (!fs.existsSync(target)) throw new Error('That file is no longer where it was: ' + target);
   if (args.trim() && /\.exe$/i.test(target)) {
     return new Promise((ok, no) => {
@@ -920,7 +931,7 @@ const api = {
   },
   clearCache: async () => { shownIcons.clear(); for (const n of await fsp.readdir(dataDir('icons'))) if (n.startsWith('seen-')) await fsp.rm(dataDir('icons', n), { force: true }); for (const n of await fsp.readdir(dataDir('thumbs'))) await fsp.rm(dataDir('thumbs', n), { force: true }); },
   backup: async () => {
-    const { pin, recents, usedApps, usedOff, orb, library, taskbarWas, clipPins, timers, ...rest } = store.data;
+    const { pin, recents, usedApps, usedOff, liked, spotify, orb, library, taskbarWas, clipPins, timers, ...rest } = store.data;
     const icons = {};
     for (const n of new Set([...rest.apps.flatMap((a) => [a.icon, a.auto]), ...rest.tabs.map((t) => t.icon), ...Object.values(rest.covers), rest.settings.wallpaper, ...rest.spaces.map((s) => s.look.wallpaper)].filter(Boolean))) { const big = await fsp.stat(dataDir('icons', n)).then((x) => x.size > 40e6, () => true); if (!big) icons[n] = await fsp.readFile(dataDir('icons', n), 'base64').catch(() => ''); }
     const file = TEST ? path.join(TEST, 'backup.json') : (await saveDialog( { defaultPath: path.join(app.getPath('documents'), 'Nexus backup.json'), filters: [{ name: 'Nexus backup', extensions: ['json'] }] })).filePath;
@@ -1163,12 +1174,12 @@ const api = {
   pickIcon: async () => { const [f] = await pick({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'ico', 'bmp', 'avif'] }] }); return f ? takeIcon(f) : null; },
   iconFromPath: (p) => takeIcon(p),
   autoIcon: (t) => autoIcon(t),
-  programs: () => index.entries.filter((e) => e.source === 'programs').map(({ name, path }) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name)).filter((e, i, a) => !i || a[i - 1].name !== e.name),
+  programs: () => programs.entries.map(({ name, path }) => ({ name, path })).sort((a, b) => a.name.localeCompare(b.name)).filter((e, i, a) => !i || a[i - 1].name !== e.name),
   saveApp: async (a) => {
     const name = String(a.name || '').trim(), target = String(a.target || '').trim().replace(/^"(.*)"$/, '$1');
     if (!name) throw new Error('Give it a name.');
     if (!target) throw new Error('Choose what it should open.');
-    if (!isUrl(target) && !fs.existsSync(target)) throw new Error('Nothing was found at that location.');
+    if (!isUrl(target) && !isShell(target) && !fs.existsSync(target)) throw new Error('Nothing was found at that location.');
     const prev = store.data.apps.find((x) => x.id === a.id);
     const auto = prev && prev.target === target && prev.auto ? prev.auto : a.auto || await autoIcon(target);
     const item = { id: prev?.id || id(), name, target, args: String(a.args || ''), page: a.page || prev?.page || '', icon: a.icon || null, auto, zoom: Math.min(2.5, Math.max(.3, +a.zoom || 1)), color: (a.icon || auto) ? iconColor(a.icon || auto) : null, launches: prev?.launches || 0, last: prev?.last || 0 };
@@ -1214,7 +1225,7 @@ const api = {
   },
   openLibrary: (rel) => shell.openPath(lib.abs(rel || '')).then(() => {}),
   openFile: async (rel) => { await open(lib.abs(rel)); remember({ rel, name: path.posix.basename(rel), kind: kindOf(rel) }); },
-  openExternalPath: async (p) => { await open(p); remember({ path: p, name: path.basename(p), kind: fs.statSync(p).isDirectory() ? 'folder' : kindOf(p) }); },
+  openExternalPath: async (p) => { await open(p); if (!isShell(p)) remember({ path: p, name: path.basename(p), kind: fs.statSync(p).isDirectory() ? 'folder' : kindOf(p) }); },
   /** Take one thing off the list of recent things, or everything. The file itself stays. */
   forget: (key) => store.update((d) => { d.recents = key ? d.recents.filter((r) => (r.rel ?? r.path) !== key) : []; }),
   remember: (rel, kind) => remember({ rel, name: path.posix.basename(rel), kind }),
@@ -1319,8 +1330,15 @@ const api = {
   search: (q) => {
     const apps = store.data.apps.map((a) => ({ id: a.id, name: a.name, path: a.target, kind: 'app', source: 'shortcut', icon: a.icon || a.auto }));
     const tasks = store.data.tasks.map((t) => ({ id: t.id, name: t.text, path: '', kind: 'task', source: 'task' }));
-    return { hits: index.query(String(q), [...apps, ...tasks]), building: index.building };
+    return { hits: index.query(String(q), [...apps, ...tasks, ...programs.entries]), building: index.building };
   },
+  refreshPrograms: () => { readPrograms(20000).catch(console.error); },
+  /** What the search of Windows itself finds: files anywhere it looks, by name and by what is in them. */
+  searchWindows: async (q) => {
+    const list = TEST && global.nexusTest.indexed ? global.nexusTest.indexed : win32 ? await winsearch.ask('find', String(q).slice(0, 200)) : [], words = String(q).toLowerCase().split(/\s+/).filter(Boolean);
+    return list.filter((f) => !/\\Start Menu\\/i.test(f.path)).map((f) => { const low = (f.name || '').toLowerCase(), kind = f.folder ? 'folder' : kindOf(f.path); return { name: f.name || path.basename(f.path), path: f.path, kind, source: 'windows', score: f.inside ? 28 : low.startsWith(words.join(' ')) ? 68 : words.every((w) => low.includes(w)) ? 52 : 40 }; });
+  },
+  winSetting: (uri) => { if (!/^ms-settings:[\w-]*$/.test(uri)) throw new Error('Not allowed.'); if (TEST) { global.nexusTest.setting = uri; return; } return shell.openExternal(uri); },
   openHit: async (p) => { await open(p); },
   webSearch: (q, engine) => { countDay(); return openWeb(web.searchUrl(store.data.settings, q, engine)); },
   pickBrowser: async () => { const [f] = await pick({ properties: ['openFile'], filters: [{ name: 'Programs', extensions: ['exe'] }] }); if (f) store.update((d) => { d.settings.browser = f; }); },
@@ -1328,7 +1346,7 @@ const api = {
 };
 
 more = require('./more')({
-  openWindows, starts, iconColor, registerKeys: () => registerKeys(),
+  openWeb: (u) => openWeb(u), openWindows, starts, iconColor, registerKeys: () => registerKeys(),
   TEST, ICON, dataDir, id, broadcast, send, shownIcon, guard, page, webPreferences, showMain, inUse, desktop, ps: bar.ps,
   get store() { return store; }, get freeze() { return freeze; }, lib: () => lib, api: () => api, mainWin: () => mainWin, quitting: () => quitting, dialogs: () => dialogs,
   lower: () => { if (desktop() && raised) { raised = false; win32?.bottom(mainWin); } },

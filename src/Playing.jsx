@@ -1,6 +1,6 @@
 // What is playing on this computer, in any program that tells Windows about it: browsers, Spotify, players and most others.
-import { useEffect, useRef, useState } from 'react';
-import { AudioLines, ExternalLink, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AudioLines, ExternalLink, Heart as Heart1, Pause, Play, SkipBack, SkipForward } from 'lucide-react';
 import { call, iconUrl, useNexus } from './lib.jsx';
 import { colorsFrom } from './palette.js';
 import { span } from './calc.js';
@@ -27,27 +27,38 @@ export function useCover(art) {
 }
 const at = (m) => Math.min(m.len, m.pos + (m.playing ? (m.age || 0) + (Date.now() - m.got) / 1000 : 0));
 
-export function Seek({ m, onError }) {
-  const [, tick] = useState(0), [held, hold] = useState(null);
+/** The song as a wave: always the same one for the same song. What has been played is lit. */
+const wave = (text, n) => { let h = 2166136261; for (const c of text) h = Math.imul(h ^ c.charCodeAt(0), 16777619); const r = () => { h ^= h << 13; h ^= h >>> 17; h ^= h << 5; return (h >>> 0) / 4294967296; }, a = r() * 9, b = r() * 9; return Array.from({ length: n }, (_, i) => { const x = i / n, body = .5 + .27 * Math.sin(x * 11 + a) + .2 * Math.sin(x * 27 + b), ends = Math.min(1, .3 + x * 9, .3 + (1 - x) * 9); return Math.max(.12, Math.min(1, (body * .7 + r() * .42) * ends)); }); };
+const BARS = 46;
+function Wave({ m, onError }) {
+  const [, tick] = useState(0), [held, hold] = useState(null), bars = useMemo(() => wave(m.title + '|' + m.artist, BARS), [m.title, m.artist]);
   useEffect(() => { if (!m.playing) return; const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, [m.playing]);
-  if (!(m.len > 1)) return null; const now = held ?? at(m), pc = now / m.len * 100;
-  const go = (e) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * m.len; };
-  return <div className="seek"><span>{span(now)}</span><div className={m.seek ? 'can' : ''} role="slider" aria-label="Place in the song" aria-valuenow={Math.round(pc)} aria-valuemin={0} aria-valuemax={100} onPointerDown={(e) => { if (m.seek) { e.currentTarget.setPointerCapture(e.pointerId); hold(go(e)); } }} onPointerMove={(e) => held !== null && hold(go(e))} onPointerUp={(e) => { if (held === null) return; const to = go(e); call('playDo', 'seek', to).catch(onError); m.pos = to; m.age = 0; m.got = Date.now(); hold(null); }}><i style={{ width: pc + '%' }} /></div><span>{span(m.len)}</span></div>;
+  const long = m.len > 1, now = long ? held ?? at(m) : 0, on = long ? now / m.len : 1;
+  const where = (e) => { const r = e.currentTarget.getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * m.len; }, go = (to) => { call('playDo', 'seek', to).catch(onError); m.pos = to; m.age = 0; m.got = Date.now(); hold(null); };
+  return <div className={'wave' + (long ? '' : ' live')}>
+    <div className={'wave-in' + (m.seek && long ? ' can' : '')} {...(long && { role: 'slider', tabIndex: m.seek ? 0 : -1, 'aria-label': 'Place in the song', 'aria-valuenow': Math.round(on * 100), 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuetext': span(now) })} onKeyDown={(e) => { const d = { ArrowRight: 5, ArrowLeft: -5 }[e.key]; if (d && m.seek) { e.preventDefault(); go(Math.max(0, Math.min(m.len, now + d))); } }}
+      onPointerDown={(e) => { if (m.seek && long) { e.currentTarget.setPointerCapture(e.pointerId); hold(where(e)); } }} onPointerMove={(e) => held !== null && hold(where(e))} onPointerUp={(e) => held !== null && go(where(e))}>
+      {bars.map((h, i) => { const x = (i + .5) / BARS; return <i key={i} className={x <= on ? 'lit' : ''} style={{ '--h': h, '--i': i, '--x': x }} />; })}</div>
+    {long && <p><span>{span(now)}</span><span>{span(m.len)}</span></p>}</div>;
+}
+function Heart({ m, again, onError }) {
+  const [on, set] = useState(m.like.on), [hit, setHit] = useState(0), [busy, setBusy] = useState(false); useEffect(() => { if (!busy) set(m.like.on); }, [m.like.on, m.title, m.artist, busy]);
+  const press = async () => { if (busy) return; const was = on; setBusy(true); set(!was); if (!was) setHit((n) => n + 1); try { const r = await call('playLike', { app: m.app, title: m.title, artist: m.artist }); set(r.on); again(); } catch (e) { set(was); onError(e); } setTimeout(() => setBusy(false), 1200); };
+  return <button className={'heart' + (on ? ' on' : '')} aria-pressed={on} aria-label={on ? 'Liked. Take it back' : 'Like this song'} title={m.like.sure ? (on ? 'In your Liked Songs' : 'Add to your Liked Songs') : 'Like or unlike in Spotify'} onClick={press}><Heart1 size={19} fill={on ? 'currentColor' : 'none'} key={'h' + hit} />{hit > 0 && <span className="sparks" key={hit} aria-hidden>{Array.from({ length: 9 }, (_, i) => <i key={i} style={{ '--a': i * 40 + 'deg' }} />)}</span>}</button>;
 }
 
-/** The card: the cover as a turning record, with its own light behind it. */
+/** The card: the cover fills it, and the song runs along as a wave in its colors. */
 export function Playing({ m, again, colors, onError, open = true }) {
-  const act = (what) => { call('playDo', what).then(again, onError); if (what === 'play' && m) { m.playing = !m.playing; again(); } }, c = colors || [];
+  const act = (what) => { call('playDo', what).then(again, onError); if (what === 'play' && m) { m.playing = !m.playing; again(); } }, c = colors || [], el = useRef();
+  const lean = (e) => { const r = el.current.getBoundingClientRect(); el.current.style.setProperty('--mx', ((e.clientX - r.x) / r.width - .5).toFixed(3)); el.current.style.setProperty('--my', ((e.clientY - r.y) / r.height - .5).toFixed(3)); }, still = () => { el.current.style.setProperty('--mx', 0); el.current.style.setProperty('--my', 0); };
   return (
-    <section className={'card playing' + (m?.playing ? ' on' : '')} style={Object.fromEntries(c.map((v, i) => ['--p' + (i + 1), v]))} aria-label="Now playing">
-      {m?.art && <img className="play-back" src={iconUrl(m.art)} alt="" aria-hidden />}
-      <div className="disc" aria-hidden>{m?.art ? <img src={iconUrl(m.art)} alt="" draggable={false} key={m.art} /> : <AudioLines size={30} strokeWidth={1.4} />}<i /></div>
-      <div className="play-main">
-        <small>{m ? playerName(m.app) : 'Now playing'}{m?.playing && <span className="eq" aria-hidden><i /><i /><i /><i /></span>}{m && open && <button className="icon-btn" aria-label={`Go to ${playerName(m.app)}`} title={`Go to ${playerName(m.app)}`} onClick={() => call('playShow', m.app).catch(onError)}><ExternalLink size={13} /></button>}</small>
-        <b title={m?.title}>{m?.title || 'Nothing is playing'}</b><span className="by">{m ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Start a song or a video in any program.'}</span>
-        {m && <Seek m={m} onError={onError} />}
-        <div className="play-keys"><button aria-label="Previous" disabled={!m} onClick={() => act('prev')}><SkipBack size={17} fill="currentColor" /></button><button className="big" aria-label={m?.playing ? 'Pause' : 'Play'} onClick={() => (m ? act('play') : call('media', 'play').then(again, onError))}>{m?.playing ? <Pause size={19} fill="currentColor" /> : <Play size={19} fill="currentColor" />}</button><button aria-label="Next" disabled={!m} onClick={() => act('next')}><SkipForward size={17} fill="currentColor" /></button></div>
-      </div>
+    <section ref={el} className={'card playing' + (m?.playing ? ' on' : '') + (m ? '' : ' quiet')} style={Object.fromEntries(c.map((v, i) => ['--p' + (i + 1), v]))} aria-label="Now playing" onMouseMove={lean} onMouseLeave={still}>
+      <div className="p-art" aria-hidden>{m?.art ? <img src={iconUrl(m.art)} alt="" draggable={false} key={m.art} /> : <AudioLines strokeWidth={.7} />}</div><i className="p-shade" aria-hidden />
+      <header>{<span className="p-from">{m ? playerName(m.app) : 'Now playing'}{m?.playing && <span className="eq" aria-hidden><i /><i /><i /><i /></span>}</span>}{m && open && <button className="p-go" aria-label={`Go to ${playerName(m.app)}`} title={`Go to ${playerName(m.app)}`} onClick={() => call('playShow', m.app).catch(onError)}><ExternalLink size={14} /></button>}</header>
+      <div className="p-low" key={m ? m.title + m.artist : ''}>
+        <b title={m?.title}>{m?.title || 'Nothing is playing'}</b><span className="by">{m ? [m.artist, m.album].filter(Boolean).join(' · ') : 'Start a song or a video in any program.'}</span></div>
+      {m && <Wave m={m} onError={onError} />}
+      <div className="p-keys"><span>{m?.like && <Heart m={m} again={again} onError={onError} />}</span><button aria-label="Previous" disabled={!m} onClick={() => act('prev')}><SkipBack size={18} fill="currentColor" /></button><button className="big" aria-label={m?.playing ? 'Pause' : 'Play'} onClick={() => (m ? act('play') : call('media', 'play').then(again, onError))}>{m?.playing ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" />}</button><button aria-label="Next" disabled={!m} onClick={() => act('next')}><SkipForward size={18} fill="currentColor" /></button><span /></div>
     </section>
   );
 }

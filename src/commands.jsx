@@ -2,6 +2,7 @@
 import { AppWindow, Bell, Bluetooth, Camera, ClipboardList, Columns2, Grid2x2, HardDrive, House, Layers, Lock, LogOut, Maximize, Minus, Monitor, Moon, MoonStar, PanelLeft, PanelRight, Play, Power, RefreshCw, RotateCcw, Settings, SkipBack, SkipForward, Snowflake, Sparkles, Trash2, Volume1, Volume2, VolumeX, Wifi } from 'lucide-react';
 import { call } from './lib.jsx';
 import { Glyph } from './Spaces.jsx';
+import { PAGES } from './winsettings.js';
 
 const over = (m) => () => call('over', m), page = (r) => () => call('openPage', r), panel = (k) => () => call('panel', k), snap = (x, y, w, h) => () => call('placeLast', { x, y, w, h });
 export const COMMANDS = [
@@ -13,10 +14,11 @@ export const COMMANDS = [
   ['Freeze screen', 'lock passcode', Snowflake, () => call('closeOver', false).then(() => call('freeze')), 'Nexus'], ['Take a screenshot', 'snip capture', Camera, panel('snip'), 'Windows'], ['Wi-Fi networks', 'internet network connect', Wifi, panel('networks'), 'Windows'], ['Bluetooth devices', 'headphones connect pair', Bluetooth, panel('bluetooth'), 'Windows'], ['Night light', 'blue warm screen', MoonStar, panel('nightlight'), 'Windows'], ['Windows settings', 'control panel options', Settings, () => call('windowsTool', 'settings'), 'Windows'], ['Task Manager', 'processes kill', AppWindow, () => call('windowsTool', 'taskmgr'), 'Windows'],
   ['Storage map', 'disk space size full clean', HardDrive, page({ page: 'sizes' }), 'What fills your disk'], ['Nexus home', 'dashboard desktop', House, page({ page: 'home' }), 'Nexus'], ['Nexus settings', 'options preferences', Settings, page({ page: 'settings' }), 'Nexus'], ['New document', 'write note', Sparkles, page({ page: 'docs', fresh: true }), 'Nexus'], ['Search for updates', 'version new', RefreshCw, page({ page: 'settings', section: 'updates' }), 'Nexus'], ['Open the Recycle Bin', 'trash deleted', Trash2, () => call('windowsTool', 'bin'), 'Windows'], ['Minimize everything', 'hide windows', Minus, () => call('showDesktop'), 'Windows'],
 ].map(([name, words, icon, run, note, stay, ask]) => ({ kind: 'command', name, words, icon, run, note, stay, ask }));
+const SETTINGS = PAGES.map(([name, at, words]) => ({ kind: 'command', name, words: words + ' settings', icon: Settings, run: () => call('winSetting', 'ms-settings:' + at), note: 'Windows Settings', away: true, setting: true }));
 
 /** The commands that fit what was typed, the best first. */
 export function commandsFor(q, state) {
   const w = q.toLowerCase().trim().split(/\s+/).filter(Boolean); if (!w.length) return [];
-  const all = [...COMMANDS, ...state.spaces.map((s) => ({ kind: 'command', name: `${s.name} space`, words: 'go switch space ' + s.name, icon: (p) => <Glyph name={s.glyph} {...p} />, run: () => call('useSpace', s.id), note: 'Space' }))];
-  return all.map((c) => { const n = c.name.toLowerCase(), t = n + ' ' + c.words; if (!w.every((x) => t.split(' ').some((y) => y.startsWith(x)))) return null; return { ...c, score: n.startsWith(w.join(' ')) ? 88 : n.split(' ').some((y) => y.startsWith(w[0])) ? 60 : 34 }; }).filter(Boolean).sort((a, b) => b.score - a.score);
+  const all = [...COMMANDS, ...SETTINGS, ...state.spaces.map((s) => ({ kind: 'command', name: `${s.name} space`, words: 'go switch space ' + s.name, icon: (p) => <Glyph name={s.glyph} {...p} />, run: () => call('useSpace', s.id), note: 'Space' }))];
+  return all.map((c) => { const n = c.name.toLowerCase(), t = n + ' ' + c.words; if (!w.every((x) => t.split(' ').some((y) => y.startsWith(x)))) return null; return { ...c, score: n.startsWith(w.join(' ')) ? 88 : n.split(' ').some((y) => y.startsWith(w[0])) ? 60 : 34 - (c.setting ? 8 : 0) }; }).filter(Boolean).sort((a, b) => b.score - a.score);
 }

@@ -17,7 +17,7 @@ if (process.platform === 'win32') {
     const SetCursor = user32.func('bool __stdcall SetCursorPos(int x, int y)');
     const Press = user32.func('void __stdcall keybd_event(uint8 vk, uint8 scan, uint32 flags, uintptr extra)');
     const At = user32.func('intptr __stdcall WindowFromPoint(NX_POINT p)'), Whole = user32.func('intptr __stdcall GetAncestor(intptr h, uint32 how)');
-    const ScreenOf = user32.func('intptr __stdcall MonitorFromWindow(intptr h, uint32 how)'), Key = user32.func('int16 __stdcall GetAsyncKeyState(int vk)'), ShowLater = user32.func('bool __stdcall ShowWindowAsync(intptr h, int cmd)');
+    const ScreenOf = user32.func('intptr __stdcall MonitorFromWindow(intptr h, uint32 how)'), Key = user32.func('int16 __stdcall GetAsyncKeyState(int vk)'), Letter = user32.func('int16 __stdcall VkKeyScanW(uint16 c)'), ShowLater = user32.func('bool __stdcall ShowWindowAsync(intptr h, int cmd)');
     const PowerNow = kernel32.func('bool __stdcall GetSystemPowerStatus(void *s)');
     const hwnd = (win) => { const b = win.getNativeWindowHandle(); return b.length === 8 ? b.readBigInt64LE() : BigInt(b.readInt32LE()); };
 
@@ -106,6 +106,8 @@ if (process.platform === 'win32') {
       /** null without a battery. */
       battery() { const b = Buffer.alloc(12); if (!PowerNow(b) || b[1] & 128 || b[2] > 100) return null; const left = b.readUInt32LE(4); return { level: b[2] / 100, plugged: b[0] === 1, minutes: left < 0xffffffff ? Math.round(left / 60) : null }; },
       mouseDown: () => Key(1) < 0 || Key(2) < 0,
+      /** Types text the way a keyboard would, for as far as this keyboard has the letters. */
+      write(text) { for (const c of text) { const k = Letter(c.charCodeAt(0)); if (k === -1) continue; const vk = k & 0xff, with_ = [[1, 0x10], [2, 0x11], [4, 0x12]].filter(([b]) => (k >> 8) & b).map(([, v]) => v); api.chord([...with_, vk]); } },
       altDown: () => Key(0x12) < 0,
       frontId() { return String(Front()); },
       focus(id) { const h = BigInt(id); if (Alive(h)) front(h); },

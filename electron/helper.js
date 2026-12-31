@@ -80,12 +80,14 @@ $x=(New-Object Microsoft.CSharp.CSharpCodeProvider).CompileAssemblyFromSource($o
 if($x.Errors.HasErrors){ throw (($x.Errors | ? { -not $_.IsWarning } | select -First 6 | % { "line $($_.Line): $($_.ErrorText)" }) -join ' / ') };
 [void]$x.CompiledAssembly.GetType('NxHelp').GetMethod('Run').Invoke($null,[object[]]@('${dir.replace(/'/g, "''")}'))`;
 
+/** Keeps one hidden PowerShell with this code in it, and passes questions and answers. */
+function make(code, script, mode) {
 let child = null, asked = new Map(), next = 0, falls = 0, rest, folder = '';
 function start() {
   if (child) return child;
   if (falls >= 3) throw new Error('Windows does not offer this here.');
-  const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', '-MTA', '-EncodedCommand', Buffer.from(SCRIPT(folder), 'utf16le').toString('base64')],
-    { windowsHide: true, env: { ...process.env, NEXUS_HELP: Buffer.from(CODE).toString('base64') }, stdio: ['pipe', 'pipe', 'pipe'] });
+  const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', mode, '-EncodedCommand', Buffer.from(script(folder), 'utf16le').toString('base64')],
+    { windowsHide: true, env: { ...process.env, NEXUS_HELP: Buffer.from(code).toString('base64') }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', err = ''; c.stdin.on('error', () => {});
   c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l === 'ready') { falls = 0; continue; } try { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); } catch {} } });
   c.stderr.on('data', (d) => { if (err.length < 6000) err += d; });
@@ -93,7 +95,7 @@ function start() {
   c.on('error', over); c.on('exit', over);
   return c;
 }
-module.exports = {
+return {
   /** Where album covers and logos are put. */
   setup(dir) { folder = dir; },
   ask: (...words) => new Promise((ok, no) => {
@@ -105,3 +107,5 @@ module.exports = {
   }),
   stop: () => { const c = child; child = null; c?.kill(); },
 };
+}
+module.exports = { ...make(CODE, SCRIPT, '-MTA'), make };

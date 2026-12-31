@@ -48,6 +48,8 @@ const DEFAULTS = {
   leftOut: [], // folders that never show up in Pictures or on the home page
   covers: {}, // thumbnails somebody chose: library path to file name in icons
   usedApps: [], // programs used last, in Nexus or outside of it: { exe, at }
+  spotify: null, // { client, token }: the token only opens on this computer and for this person
+  liked: [], // songs liked from here, for the heart
   usedOff: {}, // programs taken off that list, and when
   recents: [], // { path, rel, name, kind, at }
   tasks: [],
@@ -128,8 +130,8 @@ class Store {
 
   /** What the interface may see: everything except the passcode hash. */
   view() {
-    const { pin, clipPins, usedApps, usedOff, ...rest } = this.data;
-    return { ...rest, hasPin: !!pin };
+    const { pin, clipPins, usedApps, usedOff, liked, spotify, ...rest } = this.data;
+    return { ...rest, spotify: spotify ? { on: !!spotify.token, client: spotify.client } : null, hasPin: !!pin };
   }
 }
 

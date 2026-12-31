@@ -4,7 +4,7 @@ const { app, BrowserWindow, screen, desktopCapturer, Notification, net, shell, p
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const { spawn } = require('child_process');
 const win32 = require('./win32'), keys = require('./keys'), helper = require('./helper'), sizes = require('./sizes');
-const { Clips } = require('./clips'), used = require('./used');
+const { Clips } = require('./clips'), used = require('./used'), { Spotify } = require('./spotify'), { familyOf } = require('./winsearch');
 const { LOOK, lookOf } = require('./store');
 
 module.exports = (n) => {
@@ -131,6 +131,8 @@ module.exports = (n) => {
     rest = next; n.registerKeys(); listen();
   }
 
+  const spotify = new Spotify({ n, win32 });
+
   // ───────────── the programs used last
   let front = null, frontExe = '';
   /** Asks Windows which program is in use, and only looks further when that changed. */
@@ -146,9 +148,10 @@ module.exports = (n) => {
     const map = new Map(); let i = 0;
     for (const p of n.api().programs()) {
       if (!files.has(p.path)) { if (++i % 12 === 0) await tick(); files.set(p.path, n.starts({ target: p.path, args: '' })); }
+      const fam = /^shell:AppsFolder\\([^!]+)!/i.exec(p.path)?.[1].toLowerCase(); if (fam && !map.has(fam)) map.set(fam, p);
       const s = files.get(p.path), k = used.low(s.exe); if (/\.exe$/.test(k) && !s.args.trim() && !map.has(k)) map.set(k, p);
     }
-    return map;
+    const get = map.get.bind(map); map.get = (k) => get(k) || get(familyOf(k)); return map;
   }
   async function recentList(max = 12) {
     const d = n.store.data;
@@ -211,6 +214,7 @@ module.exports = (n) => {
       const r = (await recentList(60)).find((x) => x.key === key); if (!r) throw new Error('That program is no longer there.');
       hide(false); if (r.app) return n.api().launch(r.app.id);
       if (r.open) return goTo(r.open);
+      if (/^shell:/i.test(r.path)) { n.lower(); return n.api().openExternalPath(r.path); }
       n.lower(); await shell.openPath(r.path).then((bad) => { if (bad) throw new Error(bad); });
     },
     /** Takes one program off the list, or all of them. The programs themselves stay. */
@@ -234,7 +238,12 @@ module.exports = (n) => {
     clipPin: (cid) => clips.pin(String(cid)), clipRemove: (cid) => clips.remove([String(cid)]), clipClear: () => clips.clear(),
 
     // what is playing
-    playing: () => (TEST && 'playing' in test() ? test().playing : win32 ? helper.ask('media') : null),
+    playing: async () => { const m = TEST && 'playing' in test() ? test().playing : win32 ? await helper.ask('media') : null; return m && { ...m, like: spotify.about(m) }; },
+    playLike: (m) => spotify.like(m),
+    spotifyConnect: (client) => spotify.connect(client),
+    spotifyLeave: () => n.store.update((d) => { d.spotify = null; }),
+    /** Hands what was typed to the search of Windows. */
+    windowsSearch: async (q) => { const text = String(q).slice(0, 100); hide(false); if (TEST) test().handed = text; await n.api().panel('search'); if (win32) { await new Promise((ok) => setTimeout(ok, 750)); if (win32.inUseBeside(n.mainWin()) === 'panel') win32.write(text); } },
     playDo: async (what, arg = '') => { if (!['play', 'next', 'prev', 'seek'].includes(what)) throw new Error('Not allowed.'); if (TEST && test().playing) { test().played = [what, arg]; if (what === 'play') test().playing.playing = !test().playing.playing; return; } if (!(await helper.ask('do', what, arg)) && what !== 'seek') return n.api().media(what); },
     /** Bring the program that is playing to the front. */
     playShow: async (aumid) => { const key = String(aumid).toLowerCase().replace(/\.exe$/, ''), w = (await n.api().windows()).find((x) => x.name && (key.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(key))); if (w) goTo(w.id); else throw new Error('That program has no window open.'); },

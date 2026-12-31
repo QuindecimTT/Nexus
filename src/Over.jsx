@@ -1,6 +1,6 @@
 // The panels that open over every program: the launcher, Start, the window switcher, the clipboard and the notifications.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppWindow, ArrowUpRight, Bell, BellOff, Calculator, ChevronLeft, ChevronRight, ClipboardList, Copy, FileText, Files as FilesIcon, Globe, Image as ImageIcon, Link2, Lock, LogOut, Minus, Moon, Palette, Pin, PinOff, Power, RotateCcw, Search, Settings2, Snowflake, Timer, Trash2, Type, X } from 'lucide-react';
+import { AppWindow, ArrowUpRight, Bell, BellOff, Calculator, Check, ChevronLeft, ChevronRight, ClipboardList, Copy, FileText, Files as FilesIcon, Globe, Image as ImageIcon, LayoutGrid, Link2, Lock, LogOut, Minus, Moon, Palette, Pin, PinOff, Plus, Power, RotateCcw, Search, Settings2, Snowflake, Timer, Trash2, Type, X } from 'lucide-react';
 import { AppArt, Ctx, KIND, KindIcon, Logo, ago, call, docTitle, iconUrl, longDate, nx, setThumbs, thumb, timeParts, useClock, useNexus } from './lib.jsx';
 import { applyLook } from './theme.js';
 import { answer, span, timerOf } from './calc.js';
@@ -29,14 +29,16 @@ export default function Over() {
 
 /** Finds programs, files, sums, conversions, timers and commands for what is typed. */
 function useFinds(q) {
-  const { state } = useNexus(), [hits, set] = useState([]);
+  const { state } = useNexus(), [hits, set] = useState([]), [more, setMore] = useState([]);
+  // Windows looks as well. It takes a little longer, so what it finds joins the rest.
+  useEffect(() => { setMore([]); if (q.trim().length < 2) return; let live = true; const t = setTimeout(() => call('searchWindows', q).then((r) => live && setMore(r), () => {}), 220); return () => { live = false; clearTimeout(t); }; }, [q]);
   useEffect(() => { if (!q.trim()) { set([]); return; } let live = true; const t = setTimeout(() => call('search', q).then((r) => live && set(r.hits), () => {}), 60); return () => { live = false; clearTimeout(t); }; }, [q]);
   return useMemo(() => {
     if (!q.trim()) return [];
-    const a = answer(q), t = timerOf(q), files = hits.map((h) => ({ ...h, type: 'hit' })), cmds = commandsFor(q, state).slice(0, 5).map((c) => ({ ...c, type: 'cmd' }));
+    const a = answer(q), t = timerOf(q), had = new Set(hits.map((h) => h.path?.toLowerCase())), files = [...hits, ...more.filter((h) => !had.has(h.path.toLowerCase()))].map((h) => ({ ...h, type: 'hit' })), cmds = commandsFor(q, state).slice(0, 7).map((c) => ({ ...c, type: 'cmd' }));
     const seen = new Set(), rest = [...files, ...cmds].sort((x, y) => y.score - x.score).filter((x) => { if (x.type !== 'hit' || x.kind !== 'app') return true; const k = x.name.toLowerCase(); if (seen.has(k)) return false; seen.add(k); return true; });
-    return [...(a ? [{ type: 'sum', ...a }] : []), ...(t ? [{ type: 'timer', ...t }] : []), ...rest.slice(0, 24), { type: 'web' }];
-  }, [q, hits, state]);
+    return [...(a ? [{ type: 'sum', ...a }] : []), ...(t ? [{ type: 'timer', ...t }] : []), ...rest.slice(0, 40), { type: 'web' }, { type: 'windows' }];
+  }, [q, hits, more, state]);
 }
 function useAct() {
   const { run, state } = useNexus(), [sure, setSure] = useState(null);
@@ -44,17 +46,24 @@ function useAct() {
     if (r.type === 'sum') { await navigator.clipboard.writeText(r.value); return close(); }
     if (r.type === 'timer') { await call('addTimer', r.len, r.label); return close(); }
     if (r.type === 'web') { await close(false); return call('webSearch', q); }
-    if (r.type === 'cmd') { if (r.ask && sure !== r.name) return setSure(r.name); if (!r.stay && !/^(Left|Right|Fill|Center|Switch|Clipboard|Notifications|Start$)/.test(r.name)) await close(!/^(Take|Wi-Fi|Bluetooth|Night|Windows|Task)/.test(r.name)); return r.run(); }
+    if (r.type === 'windows') return call('windowsSearch', q);
+    if (r.type === 'cmd') { if (r.ask && sure !== r.name) return setSure(r.name); if (!r.stay && !/^(Left|Right|Fill|Center|Switch|Clipboard|Notifications|Start$)/.test(r.name)) await close(!r.away && !/^(Take|Wi-Fi|Bluetooth|Night|Windows|Task)/.test(r.name)); return r.run(); }
     return call('openFound', { source: r.source, id: r.id, path: r.path, kind: r.kind, name: r.name });
   });
   return [act, sure, () => setSure(null)];
 }
 function Found({ r, on, sure, q, onHover, onClick }) {
-  const { state } = useNexus(); let art, name, note, tag;
+  const { state } = useNexus(), have = r.type === 'hit' && state.apps.some((a) => a.target.toLowerCase() === r.path?.toLowerCase()); let art, name, note, tag;
   if (r.type === 'sum') { art = <Calculator size={20} />; name = r.text; note = r.note; tag = 'Copy'; } else if (r.type === 'timer') { art = <Timer size={20} />; name = `Start a timer for ${span(r.len)}`; note = r.label || 'Nexus tells you when it is over'; tag = 'Timer'; }
+  else if (r.type === 'windows') { art = <LayoutGrid size={20} />; name = `Look for “${q}” in Windows Search`; note = 'Opens the search of Windows with what you typed'; tag = 'Windows'; }
   else if (r.type === 'web') { art = <Globe size={20} />; name = `Search the web for “${q}”`; note = ''; tag = 'Web'; } else if (r.type === 'cmd') { const I = r.icon; art = <I size={20} strokeWidth={1.8} />; name = sure === r.name ? `Press Enter again: ${r.name.toLowerCase()}` : r.name; note = r.note; tag = 'Command'; }
-  else { art = r.source === 'shortcut' ? <AppArt app={{ name: r.name, icon: r.icon }} size={36} /> : r.kind === 'app' ? <Program path={r.path} name={r.name} size={36} /> : <KindIcon kind={r.kind} size={21} />; name = r.kind === 'doc' ? docTitle(r.name) : r.name; note = r.snippet || (r.kind === 'app' ? '' : r.path); tag = r.kind === 'app' ? 'Program' : KIND[r.kind]?.[1] || 'File'; }
-  return <div className={'fnd' + (r.type === 'sum' ? ' sum' : '') + (sure === r.name && r.type === 'cmd' ? ' sure' : '')} role="option" aria-selected={on} data-on={on} onMouseMove={onHover} onClick={onClick}><span className="f-art">{art}</span><div><b>{name}</b>{note && <small>{note}</small>}</div><em>{tag}</em></div>;
+  else { art = r.source === 'shortcut' ? <AppArt app={{ name: r.name, icon: r.icon }} size={36} /> : r.kind === 'app' ? <Program path={r.path} name={r.name} size={36} /> : <KindIcon kind={r.kind} size={21} />; name = r.kind === 'doc' ? docTitle(r.name) : r.name; note = r.snippet || (r.kind === 'app' && r.source !== 'windows' ? '' : r.path); tag = r.kind === 'app' ? 'Program' : KIND[r.kind]?.[1] || 'File'; }
+  return <div className={'fnd' + (r.type === 'sum' ? ' sum' : '') + (sure === r.name && r.type === 'cmd' ? ' sure' : '')} role="option" aria-selected={on} data-on={on} onMouseMove={onHover} onClick={onClick}><span className="f-art">{art}</span><div><b>{name}</b>{note && <small>{note}</small>}</div>{r.type === 'hit' && r.kind === 'app' && r.source !== 'shortcut' && <AddApp name={r.name} path={r.path} have={have} />}<em>{tag}</em></div>;
+}
+/** Puts a program that was found on the home page. */
+function AddApp({ name, path, have }) {
+  const { run } = useNexus();
+  return <button className={'add-app' + (have ? ' have' : '')} tabIndex={-1} disabled={have} aria-label={have ? `${name} is in Nexus` : `Add ${name} to Nexus`} title={have ? 'Already in Nexus' : 'Add to Nexus'} onClick={(e) => { e.stopPropagation(); run(() => call('saveApp', { name: name.replace(/\.(exe|lnk|url|appref-ms)$/i, ''), target: path })); }}>{have ? <Check size={15} /> : <Plus size={16} />}</button>;
 }
 
 /** The picture of an installed program, asked for when it comes into view. */
@@ -97,7 +106,7 @@ const isProgram = (r) => r.kind === 'app' || /\.(exe|lnk|url|appref-ms)$/i.test(
 function Start() {
   const { state, run } = useNexus(), [q, setQ] = useState(''), [programs, set] = useState(null), [recent, setRecent] = useState(null), [at, setAt] = useState(0), [sure, setSure] = useState(''), root = useRef(), input = useRef(), rail = useRef(), now = useClock(), found = useFinds(q), [act, sureCmd] = useAct();
   const load = () => call('recentApps').then(setRecent, () => setRecent([]));
-  useEffect(() => { input.current.focus(); load(); call('programs').then(set, () => set([])); }, []); useEffect(() => { setAt(0); }, [q]);
+  useEffect(() => { input.current.focus(); load(); const read = () => call('programs').then(set, () => set([])); read(); call('refreshPrograms'); return nx.on('programs', read); }, []); useEffect(() => { setAt(0); }, [q]);
   const letters = useMemo(() => { const m = new Map(); for (const p of programs || []) { const k = /\p{L}/u.test(p.name[0]) ? p.name[0].toUpperCase() : '#'; m.has(k) ? m.get(k).push(p) : m.set(k, [p]); } return [...m].sort(([a], [b]) => (a === '#') - (b === '#') || a.localeCompare(b)); }, [programs]);
   const groups = [['Pinned', spaceApps(state)], ...state.tabs.filter((t) => t.type === 'board' && !t.hidden).map((t) => [t.name, state.apps.filter((a) => a.page === t.id)])].filter(([, l]) => l.length), lately = state.recents.filter((r) => !isProgram(r)).slice(0, 6);
   const t = timeParts(now, state.settings.clock24), power = [['lock', Lock, 'Lock'], ['sleep', Moon, 'Sleep'], ['signout', LogOut, 'Sign out'], ['restart', RotateCcw, 'Restart'], ['off', Power, 'Shut down']];
@@ -116,12 +125,12 @@ function Start() {
   // The light takes the color of what is pointed at, and Nexus leans toward the mouse.
   const warm = (e) => { const c = e.target.closest?.('[data-c]')?.dataset.c; root.current.style.setProperty('--hot', c || 'var(--c4)'); };
   const lean = (e) => { const b = e.currentTarget, r = b.getBoundingClientRect(); b.style.setProperty('--x', ((e.clientX - r.x) / r.width - .5).toFixed(3)); b.style.setProperty('--y', ((e.clientY - r.y) / r.height - .5).toFixed(3)); };
-  let n = 0;
+  let n = 0; const mine = new Set(state.apps.map((a) => a.target.toLowerCase()));
   return (
     <div className="start-menu" role="dialog" aria-label="Start" ref={root} onKeyDown={key} onMouseOver={warm} onFocus={warm} data-out="">
       <i className="o-light" aria-hidden><b /><b /><b /></i>
       <header data-out=""><div><time>{t.h}<i>:</i>{t.m}<small>{t.ap}</small></time><p>{longDate(now)}</p></div>
-        <label className="l-bar"><Search size={20} aria-hidden /><input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Type to find anything" aria-label="Search from Start" spellCheck={false} /></label>
+        <label className="l-bar"><Search size={20} aria-hidden /><input ref={input} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find programs, files and settings" aria-label="Search from Start" spellCheck={false} /></label>
         <div className="st-power">{power.map(([k, I, l]) => <button key={k} className={sure === k ? 'sure' : ''} aria-label={l} title={l} onClick={() => press(k)}><I size={19} strokeWidth={1.8} /><b>{sure === k ? 'Click again' : l}</b></button>)}</div></header>
       {q.trim() ? <div className="st-found l-list" role="listbox">{found.map((r, i) => <Found key={i + (r.path || r.name || r.type)} r={r} q={q} on={i === at} sure={sureCmd} onHover={() => at !== i && setAt(i)} onClick={() => act(r, q)} />)}</div>
         : <div className="st-body" data-out="">
@@ -139,7 +148,7 @@ function Start() {
             {groups.map(([name, l]) => <section key={name}><h2>{name}</h2><div className="st-grid">{l.map((a) => <button key={a.id} className="st-app" data-c={a.color || 'var(--accent)'} style={{ '--c': a.color || 'var(--accent)', '--i': n++ }} title={a.name} onClick={() => call('openFound', { source: 'shortcut', id: a.id })}><AppArt app={a} size={62} /><span>{a.name}</span></button>)}</div></section>)}
             {!groups.length && <p className="none">Icons you add to Nexus show up here.</p>}
             {lately.length > 0 && <section><h2>Opened lately</h2><div className="st-recent">{lately.map((r) => <button key={r.rel || r.path} title={r.name} onClick={() => run(async () => call('openFound', { path: r.path || await call('realPath', r.rel), kind: r.kind, name: r.name }))}>{r.rel && ['image', 'video'].includes(r.kind) ? <img className="st-pic" src={thumb(r)} alt="" /> : <span className="kind"><KindIcon kind={r.kind} /></span>}<div><b>{r.kind === 'doc' ? docTitle(r.name) : r.name}</b><small>{ago(r.at)}</small></div></button>)}</div></section>}</div>
-          <aside className="st-all"><h2>All programs{programs && <span className="count">{programs.length}</span>}</h2><div className="st-az"><div className="st-list" ref={rail}>{letters.map(([k, l]) => <section key={k} data-l={k}><h3>{k}</h3>{l.map((p) => <button key={p.path} onClick={() => call('openFound', { path: p.path, kind: 'app', name: p.name })}><Program path={p.path} name={p.name} size={34} /><b>{p.name}</b></button>)}</section>)}{programs && !programs.length && <p className="none">Nexus is still reading your programs.</p>}</div>
+          <aside className="st-all"><h2>All programs{programs && <span className="count">{programs.length}</span>}</h2><div className="st-az"><div className="st-list" ref={rail}>{letters.map(([k, l]) => <section key={k} data-l={k}><h3>{k}</h3>{l.map((p) => <div key={p.path} className="st-prog"><button onClick={() => call('openFound', { path: p.path, kind: 'app', name: p.name })}><Program path={p.path} name={p.name} size={34} /><b>{p.name}</b></button><AddApp name={p.name} path={p.path} have={mine.has(p.path.toLowerCase())} /></div>)}</section>)}{programs && !programs.length && <p className="none">Nexus is still reading your programs.</p>}</div>
             {letters.length > 5 && <nav aria-label="Letters">{letters.map(([k]) => <button key={k} tabIndex={-1} aria-label={`Programs with ${k}`} onClick={() => rail.current.querySelector(`[data-l="${k}"]`)?.scrollIntoView({ behavior: 'smooth' })}>{k}</button>)}</nav>}</div></aside>
         </div>}
     </div>

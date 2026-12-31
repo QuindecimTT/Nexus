@@ -253,3 +253,11 @@ test('games get every key, films and pages do not', () => {
   for (const [exe, full, chosen] of [['D:\\SteamLibrary\\steamapps\\common\\Quest\\q.exe', false], ['C:\\Any\\thing.exe', true], ['C:\\Java\\javaw.exe', false, ['c:\\java\\JAVAW.exe']], ['', true]]) assert.ok(isGame(exe, full, chosen), exe);
   for (const [exe, full] of [['C:\\B\\brave.exe', true], ['C:\\Word\\word.exe', false], ['C:\\Program Files (x86)\\Steam\\steam.exe', false], ['C:\\Windows\\explorer.exe', true], ['C:\\Program Files\\Epic Games\\Launcher\\Portal\\l.exe', false]]) assert.ok(!isGame(exe, full), exe);
 });
+
+test('programs of the Store join the others once', () => {
+  const Module = require('module'), load = Module._load; Module._load = function (r, ...a) { return r === 'electron' ? {} : load.call(this, r, ...a); };
+  const { storeApps, isShell, familyOf } = require('../electron/winsearch'); Module._load = load;
+  const l = storeApps([{ name: 'Calculator', id: 'Microsoft.WindowsCalculator_8wekyb3d8bbwe!App' }, { name: 'Brave', id: 'Brave' }, { name: 'Python Manuals', id: 'C:\\Python\\doc.chm' }, { name: 'Uninstall X', id: 'x' }, { name: 'calculator', id: 'again' }], ['brave']);
+  assert.deepEqual(l.map((x) => x.path), ['shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App']); assert.ok(isShell(l[0].path)); assert.ok(!isShell('shell:startup')); assert.ok(!isShell('shell:AppsFolder\\a" b'));
+  assert.equal(familyOf('C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.2_x64__8wekyb3d8bbwe\\Notepad\\Notepad.exe'), 'microsoft.windowsnotepad_8wekyb3d8bbwe'); assert.equal(familyOf('C:\\a.exe'), null);
+});

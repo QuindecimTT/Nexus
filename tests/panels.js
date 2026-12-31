@@ -61,6 +61,18 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
     await call('settings', { gameApps: [w.exe] }); ok('keys rest while a game is in front', await until(async () => !(await held()))); input.key('Alt', 'Space'); await sleep(900); ok('Alt+Space goes to the game', !(await over()).mode); input.key('Escape'); input.key('Shift', 'Tab'); await sleep(500); ok('and so does Shift+Tab', !(await over()).mode);
     await call('settings', { gameApps: [] }); ok('and they come back', await until(held)); await sleep(1200); input.key('Super'); ok('with the Windows key', await until(async () => (await over()).mode === 'start')); await call('closeOver'); await sleep(500);
   });
+  await step('what Windows finds', async () => {
+    await call('refreshPrograms'); const l = await until(async () => { const l = (await call('programs')).filter((x) => /^shell:/.test(x.path)); return l.length > 0 && l; }, 25000); ok('programs without a shortcut are listed too', l && l.length > 0, JSON.stringify(l && l.slice(0, 12))); if (!l) return;
+    let got = 0; for (const x of l.slice(0, 5)) if (await call('programIcon', x.path)) got++; ok('with their pictures', got > 0, got); const a = await call('saveApp', { name: l[0].name, target: l[0].path }); ok('and can be added to Nexus', /^shell:/.test(a.target), JSON.stringify(a)); await call('removeApp', a.id);
+    console.log('info Windows index', JSON.stringify(await call('searchWindows', 'notepad').catch((e) => e.message)).slice(0, 700));
+    const calc = l.find((x) => /settings|terminal|store|notepad/i.test(x.name)) || l[0]; await call('openExternalPath', calc.path); await sleep(4000); grab('50-store-program'); console.log('info opened', calc.name, JSON.stringify((await call('windows')).map((w) => [w.title, w.front])));
+  });
+  await step('the heart', async () => {
+    // Notepad under the name of Spotify, to see that its window comes forward, gets the keys and goes back.
+    const fake = require('path').join(dir, 'Spotify.exe'); require('fs').copyFileSync('C:\\Windows\\System32\\notepad.exe', fake); const c = spawn(fake, { stdio: 'ignore' }); const w = await until(async () => (await call('windows')).find((x) => /spotify\.exe$/i.test(x.exe)), 9000); if (!w) return console.log('info no window to try the heart with');
+    const other = (await call('windows')).find((x) => /\\notepad\.exe$/i.test(x.exe)); await call('windowDo', other.id, 'activate'); await sleep(700); const r = await call('playLike', { app: 'Spotify.exe', title: 'A', artist: 'B' }); await sleep(400);
+    ok('the heart reaches the window of Spotify and goes back', r.on === true && (await call('windows')).find((x) => x.front)?.id === other.id, JSON.stringify([r, (await call('windows')).map((x) => [x.exe, x.front])])); c.kill();
+  });
   await step('corner', async () => { await call('closeOver'); await T(({ screen }) => { const b = screen.getPrimaryDisplay().bounds; global.nexusTest.win32.moveCursor({ x: b.x + 300, y: b.y + 300 }); }); await sleep(400); await T(() => global.nexusTest.win32.moveCursor({ x: 0, y: 0 })); ok('the corner of the screen opens the switcher', await until(async () => (await over()).mode === 'switcher')); await call('closeOver'); await T(() => global.nexusTest.win32.moveCursor({ x: 500, y: 400 })); });
   await call('settings', { desktopMode: false }); await sleep(600);
 };

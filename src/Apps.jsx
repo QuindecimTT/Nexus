@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppWindow, FolderOpen, ImagePlus, Link, Pencil, Play, Plus, RotateCcw, Search, Trash2, ListPlus } from 'lucide-react';
-import { AppArt, ago, call, useNexus } from './lib.jsx';
+import { AppArt, ago, call, nx, useNexus } from './lib.jsx';
 import { tabName } from './Tabs.jsx';
 import { Btn, Confirm, Empty, MenuAt, Modal, Slider, useDrop } from './ui.jsx';
 
@@ -48,7 +48,7 @@ function Installed({ onClose, onPick, board }) {
   const [all, set] = useState(null);
   const [q, setQ] = useState('');
   const [added, setAdded] = useState(new Set());
-  useEffect(() => { call('programs').then(set); }, []);
+  useEffect(() => { const read = () => call('programs').then(set); read(); call('refreshPrograms'); return nx.on('programs', read); }, []);
   const have = new Set(state.apps.map((a) => a.target.toLowerCase()));
   const list = (all || []).filter((p) => p.name.toLowerCase().includes(q.toLowerCase()));
   const add = async (p) => { try { await call('saveApp', { name: p.name, target: p.path, page: board }); setAdded((s) => new Set(s).add(p.path)); } catch (e) { toast(e.message, true); } };
@@ -70,7 +70,7 @@ export function useAppMenu() {
   const open = (e, app) => { e.preventDefault(); e.stopPropagation(); set({ x: e.clientX, y: e.clientY, app }); };
   const node = menu && <MenuAt {...menu} onClose={() => set(null)} items={[
     ['Open', Play, () => launch(menu.app)], ['Open a new window', AppWindow, () => launch(menu.app, true)], ['Edit name, image or target', Pencil, () => editApp(menu.app)],
-    ...(/^\w[\w+.-]+:\/\//.test(menu.app.target) ? [] : [['Show in Explorer', FolderOpen, () => run(() => call('reveal', menu.app.target))]]), null,
+    ...(/^(\w[\w+.-]+:\/\/|shell:)/i.test(menu.app.target) ? [] : [['Show in Explorer', FolderOpen, () => run(() => call('reveal', menu.app.target))]]), null,
     ['Remove icon', Trash2, () => confirm({ title: `Remove ${menu.app.name}?`, text: 'Only the icon is removed. The program itself is not touched.', ok: 'Remove icon', onDone: () => run(async () => { await call('removeApp', menu.app.id); toast('Icon removed.'); }) }), true],
   ]} />;
   return [open, node];
