@@ -30,6 +30,7 @@ export function LightNav({ active, className, tips, children, ...rest }) {
   };
   const put = (el, s) => { for (const k of ['left', 'top', 'width', 'height']) el.style[k] = s[k] + 'px'; el.style.opacity = s.out ? 0 : 1; };
   const place = (slide) => {
+    if (!nav.current) return; // a last scroll or resize can arrive after it is gone
     const el = [...nav.current.querySelectorAll('[data-tab]')].find((x) => x.dataset.tab === active);
     if (!el) { beam.current.style.opacity = 0; was.current = null; return; }
     const to = spot(el), from = was.current;
@@ -43,7 +44,7 @@ export function LightNav({ active, className, tips, children, ...rest }) {
   useLayoutEffect(() => { place(false); });
   useEffect(() => { const o = new ResizeObserver(() => place(false)); o.observe(nav.current); return () => o.disconnect(); }, [active]);
   const over = (e) => { const el = e.target.closest?.('[data-tab]'); if (!el) return leave(); const s = spot(el); put(soft.current, s); setTip(tips && el.dataset.tip ? { text: el.dataset.tip, top: s.top + s.height / 2 } : null); };
-  const leave = () => { soft.current.style.opacity = 0; setTip(null); };
+  const leave = () => { if (!soft.current) return; soft.current.style.opacity = 0; setTip(null); };
   return (
     <nav ref={nav} className={'skin ' + className} onMouseOver={over} onMouseLeave={leave} onFocus={over} onBlur={leave} onScrollCapture={() => { place(false); leave(); }} {...rest}>
       <i className="skin-edge" aria-hidden /><i className="skin-light" aria-hidden><b /><b /><b /></i><i className="skin-comet" aria-hidden /><i className="soft" ref={soft} aria-hidden /><i className="beam" ref={beam} aria-hidden />

@@ -1016,7 +1016,7 @@ const api = {
     if (has('sidebarSide', 'sidebarDisplay')) store.data.settings.sidebarOffset = 0; // chosen from a list, so back to the edge
     if (has('sidebarOrb') && orbOn() && strayOrb()) store.data.orb = null;
     if (has('sidebarSide', 'sidebarOnTop', 'sidebarDisplay', 'sidebarOffset', 'sidebarOrb')) { pollBar.applied = false; placeSidebar(); }
-    if (has('sidebarAlways')) { if (always() || inUse(mainWin)) leave(); else tellRoom(); }
+    if (has('sidebarAlways')) { if (always() || inUse(mainWin) || (!desktop() && mainWin.isVisible())) leave(); else tellRoom(); }
     if (has('textSize')) mainWin.webContents.setZoomFactor(now.textSize);
     if (has('searchContent')) reindex();
     if (has('keys')) {
