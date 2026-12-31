@@ -73,7 +73,7 @@ function engine(base, live, box, get) {
   const inside = [[-120, -70, 40], [95, -128, 26], [128, 62, 34], [-42, 118, 22]].map(([x, y, n], i) => ({ x, y, n, dir: i % 2 ? 1 : -1, s: sprite((n * 3 + 26) * 2, (n * 3 + 26) * 2, (c) => drawGear(c, n, ['bronze', 'iron'][i % 2], ['curve', 'holes', 'spoke', 'clock'][i])) }));
 
   // Where the rest stands.
-  const at = { gauge: [L + 68, T + 74, 60], globe: [R - 62, T + 72, 46], fire: [R - 70, D - 68], cyl: [L + 44, gears[F].y], v1: [L + 30, 104, 27], v2: [R - 30, -112, 23], lamp: [-200, T + 58], horn: [200, T + 56], lever: [-196, D - 34], rpm: [196, D - 44, 34] };
+  const at = { gauge: [L + 68, T + 74, 60], globe: [R - 62, T + 72, 46], fire: [R - 70, D - 68], cyl: [L + 44, gears[F].y], v1: [L + 30, 132, 27], v2: [R - 30, -112, 23], lamp: [-200, T + 58], horn: [200, T + 56], lever: [-196, D - 34], rpm: [196, D - 44, 34] };
   const cylEnd = at.cyl[0] + 46;
   set(b); b.clearRect(L, T, W / u, H / u);
   if (!small) {
@@ -81,7 +81,7 @@ function engine(base, live, box, get) {
     pipe(b, [[lx + 14, D - 52], [lx + 14, low], [R - 70, low]], 9, 'copper', 24); pipe(b, [[L + 68, T + 40], [L + 68, top], [R - 62, top], [R - 62, T + 60]], 9, 'brass', 24);
     pipe(b, [[lx, T + 110], [lx, D - 100]], 11, 'copper'); pipe(b, [[rx, T + 100], [rx, D - 110]], 11, 'brass'); pipe(b, [[lx + 24, T + 118], [lx + 24, -62], [-352, -62]], 6.5, 'iron', 18); pipe(b, [[lx, 60], [-350, 60]], 7.5, 'brass'); pipe(b, [[rx, -58], [350, -58]], 7.5, 'copper'); pipe(b, [[rx - 26, D - 110], [rx - 26, 62], [350, 62]], 6.5, 'iron', 18);
     for (const [a1, a2, m] of [[158, 202, 'copper'], [-22, 22, 'brass']]) { const q = 346; pipe(b, Array.from({ length: 13 }, (_, i) => { const a = rad(a1 + (a2 - a1) * i / 12); return [q * Math.cos(a), q * Math.sin(a)]; }), 9, m, 60); for (const a of [a1, a2, (a1 + a2) / 2]) flange(b, q * Math.cos(rad(a)), q * Math.sin(rad(a)), 9, rad(a + 90)); }
-    for (const [x, y, q, a] of [[lx, T + 150, 11, 90], [lx, 60, 11, 90], [lx, 150, 11, 90], [lx, D - 128, 11, 90], [rx, T + 142, 11, 90], [rx, -58, 11, 90], [rx, 52, 11, 90], [rx, D - 138, 11, 90], [-265, top, 9, 0], [-130, top, 9, 0], [130, top, 9, 0], [265, top, 9, 0], [-250, low, 9, 0], [-90, low, 9, 0], [90, low, 9, 0], [250, low, 9, 0], [L + 110, 60, 7.5, 0], [rx - 82, -58, 7.5, 0]]) flange(b, x, y, q, rad(a));
+    for (const [x, y, q, a] of [[lx, T + 150, 11, 90], [lx, 60, 11, 90], [lx, 172, 11, 90], [lx, D - 128, 11, 90], [rx, T + 142, 11, 90], [rx, -58, 11, 90], [rx, 52, 11, 90], [rx, D - 138, 11, 90], [-265, top, 9, 0], [-130, top, 9, 0], [130, top, 9, 0], [265, top, 9, 0], [-250, low, 9, 0], [-90, low, 9, 0], [90, low, 9, 0], [250, low, 9, 0], [L + 110, 60, 7.5, 0], [rx - 82, -58, 7.5, 0]]) flange(b, x, y, q, rad(a));
     dial(b, ...at.gauge, 'brass', true, 'Pressure'); dial(b, ...at.rpm, 'copper', false, 'Speed');
     // the stand of the plasma globe
     { const [x, y, q] = at.globe; b.save(); b.shadowColor = '#000b'; b.shadowBlur = 12; b.fillStyle = sheen(b, x, y + q + 8, 'brass', 2); b.beginPath(); b.moveTo(x - 27, y + q - 9); b.lineTo(x + 27, y + q - 9); b.lineTo(x + 35, y + q + 15); b.lineTo(x - 35, y + q + 15); b.fill(); b.restore(); for (const d of [-22, 0, 22]) bolt(b, x + d, y + q + 7, 3, 'iron', 'slot'); }
