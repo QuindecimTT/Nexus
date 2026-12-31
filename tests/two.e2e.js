@@ -55,7 +55,8 @@ const sky = http.createServer((q, r) => { r.setHeader('content-type', 'applicati
   });
   await step('start shows everything, and searches', async () => {
     // Two programs opened from Nexus, and two that were only used outside of it.
-    const ids = (await state()).apps; for (const x of ['Studio', 'Voxel', 'Orbit']) await call('launch', ids.find((a) => a.name === x).id).catch(() => {});
+    // Windows answers a pretend program with a message of its own, which takes the keyboard and so closes Start. There they are only noted.
+    const ids = (await state()).apps; for (const x of ['Studio', 'Voxel', 'Orbit']) await (WIN ? T((_, exe) => global.nexusTest.note(exe), src(x + '.exe')) : call('launch', ids.find((a) => a.name === x).id).catch(() => {}));
     const use = async (x, i) => { if (WIN) await T((_, exe) => global.nexusTest.note(exe), src(x + '.exe')); else await T((_, w) => { global.nexusTest.windows = [w]; }, { id: String(900 + i), title: x, exe: src(x + '.exe'), front: true, min: false }); await until(async () => (await call('recentApps'))[0]?.name === x); };
     fs.copyFileSync(src('Writer.exe'), src('Painter.exe')); await use('Ember', 0); await use('Painter', 1);
     await open('start'); const tile = (n) => o.locator('.st-tile', { hasText: n }); await tile('Painter').waitFor().catch(async (e) => { throw new Error('tiles: ' + JSON.stringify([await o.locator('.st-now').innerText(), await call('recentApps')]).slice(0, 1500)); }); if (!WIN) await tile('Painter').getByText('Open now').waitFor(); await tile('Ember').waitFor(); await o.locator('.st-app', { hasText: 'Voxel' }).waitFor(); await o.locator('.st-list button', { hasText: 'Sword of Ages' }).waitFor(); await sleep(700); await shot('70-start', o);
