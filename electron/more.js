@@ -86,7 +86,7 @@ module.exports = (n) => {
   let shutTab = false, letGo = false; // letGo: Alt came up before the switcher was there
   function startKey() {
     try {
-      if (mode === 'start' && over && !over.isDestroyed() && over.isVisible() && (!win32 || win32.inFront(over))) return hide();
+      if (mode === 'start' && over && !over.isDestroyed() && over.isVisible() && up === shown.at) return hide(); // it is really there, so the same key closes it
       if (Date.now() - away > 120) show('start');
     } catch (e) { trouble('Start: ' + e.message); mode = null; n.api().panel('start'); }
   }
