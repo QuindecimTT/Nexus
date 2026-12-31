@@ -138,7 +138,7 @@ const spot = { saved: false }, music = http.createServer((q, r) => { let b = '';
   await step('settings for all of it', async () => { await rail('Settings'); await p.getByText('Hot corners', { exact: true }).waitFor(); await p.getByText('Hot corners', { exact: true }).scrollIntoViewIfNeeded(); await sleep(300); await shot('79-settings'); await p.getByLabel('Top right corner').selectOption('clips'); await until(async () => (await state()).settings.hot.tr === 'clips'); await rail('Home'); await sleep(900); await shot('80-end'); });
   if (WIN && !process.env.ONLY) {
     // The real thing: no pretend windows, songs or messages from here on.
-    await T(() => { for (const k of ['playing', 'notices', 'shots', 'windows']) delete global.nexusTest[k]; });
+    await T(() => { for (const k of ['playing', 'notices', 'shots', 'windows', 'store', 'indexed']) delete global.nexusTest[k]; });
     await require('./panels')({ dir, app, p, win: page, call, ok: (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; } });
   }
   if (!WIN) await step('a stuck panel is made again', async () => {

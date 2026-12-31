@@ -676,7 +676,7 @@ const toImage = (p) => (!p ? null : p.png ? nativeImage.createFromBuffer(p.png) 
 
 async function findIcon(target) {
   if (isUrl(target)) return null;
-  if (isShell(target)) { if (!win32) return null; const f = path.join(app.getPath('temp'), `nexus-icon-${id()}.png`); try { return (await winsearch.ask('icon', target, f)) ? nativeImage.createFromBuffer(await fsp.readFile(f)) : null; } finally { fsp.rm(f, { force: true }).catch(() => {}); } }
+  if (isShell(target)) { if (!win32) return null; const f = path.join(app.getPath('temp'), `nexus-icon-${id()}.png`); try { return (await winsearch.ask('icon', target, f)) ? nativeImage.createFromBuffer(await fsp.readFile(f)) : null; } catch (e) { console.error('icon:', e.message); return null; } finally { fsp.rm(f, { force: true }).catch(() => {}); } }
   let src = target, img = null;
   if (process.platform === 'win32' && /\.lnk$/i.test(target)) {
     try {
