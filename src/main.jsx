@@ -90,7 +90,7 @@ function TopBar({ route, full, act, onSearch, h24 }) {
 function Main() {
   const [state, setState] = useState(null);
   const [route, setRoute] = useState({ page: 'home' });
-  const [full, setFull] = useState(true);
+  const [full, setFull] = useState(true), [room, setRoom] = useState('');
   const [toastMsg, setToast] = useState(null);
   const [editing, setEditing] = useState(null);
   const [tabForm, setTabForm] = useState(null);
@@ -121,8 +121,8 @@ function Main() {
   const act = useCallback((name) => run(async () => { if (name === 'sidebar') { document.body.classList.add('leaving'); await new Promise((r) => setTimeout(r, 220)); } try { await call(name); } finally { setTimeout(() => document.body.classList.remove('leaving'), 300); } }), []);
 
   useEffect(() => {
-    call('state').then((s) => { if (!s.tabs.find((t) => t.id === s.settings.startPage)?.hidden && PAGES[s.settings.startPage]) setRoute({ page: s.settings.startPage }); setState(s); }); call('info').then((i) => setFull(i.full));
-    const off = [nx.on('state', setState), nx.on('window', (w) => setFull(w.full)), nx.on('covered', (v) => { stage.covered = v; dispatchEvent(new Event('nexus-covered')); }), nx.on('ring', (t) => toast(`${t.label || 'Your timer'}: time is up.`)), nx.on('route', go), nx.on('shown', () => setArrive((n) => n + 1)), nx.on('flush', async () => { await Promise.all([...flushers].map((f) => f())); await call('flushed'); })];
+    call('state').then((s) => { if (!s.tabs.find((t) => t.id === s.settings.startPage)?.hidden && PAGES[s.settings.startPage]) setRoute({ page: s.settings.startPage }); setState(s); }); call('info').then((i) => setFull(i.full)); call('barRoom').then(setRoom);
+    const off = [nx.on('state', setState), nx.on('window', (w) => setFull(w.full)), nx.on('room', setRoom), nx.on('covered', (v) => { stage.covered = v; dispatchEvent(new Event('nexus-covered')); }), nx.on('ring', (t) => toast(`${t.label || 'Your timer'}: time is up.`)), nx.on('route', go), nx.on('shown', () => setArrive((n) => n + 1)), nx.on('flush', async () => { await Promise.all([...flushers].map((f) => f())); await call('flushed'); })];
     const key = (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 'k' && !e.shiftKey) { e.preventDefault(); if (routeRef.current.page === 'home') searchRef.current?.focus(); else setPalette(true); }
       if (e.ctrlKey && e.key.toLowerCase() === 'n') { e.preventDefault(); newDoc(); }
@@ -177,7 +177,7 @@ function Main() {
   return (
     <Ctx.Provider value={ctx}>
       <Backdrop settings={state.settings} />
-      <div className="shell" ref={shell}>
+      <div className={'shell' + (room ? ` room-${room}` : '') + (room === 'left' && state.settings.sidebarNav ? ' no-rail' : '')} ref={shell}>
         <Rail active={active} go={go} act={act} />
         <main><TopBar route={route} full={full} act={act} h24={state.settings.clock24} onSearch={() => setPalette(true)} /><div className="view" key={route.page + (route.page === 'board' ? route.tab : '')}><Page route={route} /></div></main>
       </div>

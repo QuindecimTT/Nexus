@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { CircleDot, ExternalLink, Lock, Maximize2, Pin, PinOff, Plus, Search, Snowflake } from 'lucide-react';
+import { CircleDot, Cog, ExternalLink, Lock, Maximize2, Pin, PinOff, Plus, Search, Snowflake } from 'lucide-react';
 import { AppArt, Logo, call, nx, timeParts, useClock } from './lib.jsx';
 import { applyLook } from './theme.js';
 import { Media, Tubes, WindowActs, WindowArt, useSystem, useWindows } from './Live.jsx';
@@ -91,7 +91,7 @@ export default function Sidebar() {
         </div>
         {err && <p className="s-err">{err}</p>}
         {s.sidebarPulse && <div className="s-pulse"><Tubes sys={sys} /></div>}
-        <div className="s-end"><Item id="freeze" icon={Snowflake} label="Freeze screen" cls="ice" onClick={() => call('freeze')} /><Item id="lock" icon={Lock} label="Lock Windows" onClick={() => call('power', 'lock').catch(fail)} /><Item id="orb" icon={CircleDot} label="Shrink to a circle" onClick={() => call('orb', true)} /><Item id="open" icon={Maximize2} label="Open dashboard" onClick={() => go()} /></div>
+        <div className="s-end"><Item id="freeze" icon={Snowflake} label="Freeze screen" cls="ice" onClick={() => call('freeze')} /><Item id="lock" icon={Lock} label="Lock Windows" onClick={() => call('power', 'lock').catch(fail)} /><Item id="orb" icon={CircleDot} label="Shrink to a circle" onClick={() => call('orb', true)} />{s.sidebarAlways && <Item id="settings" icon={Cog} label="Settings" onClick={() => go({ page: 'settings' })} />}<Item id="open" icon={Maximize2} label="Open dashboard" onClick={() => go()} /></div>
       </LightNav>
     </div>
   );

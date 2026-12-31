@@ -15,7 +15,7 @@ const DEFAULTS = {
     // home page
     home: { layout: 'deck', launch: true, openBar: true, tray: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', photosCount: 20, recent: true, week: true, greeting: true, float: true, iconSize: 1, playing: true, places: {}, extra: [] },
     // sidebar
-    sidebarSide: 'left', sidebarOffset: 0, sidebarOrb: false, sidebarAutoOrb: false, sidebarDisplay: 'primary', sidebarOnTop: true, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
+    sidebarSide: 'left', sidebarOffset: 0, sidebarOrb: false, sidebarAutoOrb: false, sidebarDisplay: 'primary', sidebarOnTop: true, sidebarAlways: false, sidebarHover: true, sidebarOpacity: 1, sidebarClock: true, sidebarApps: true, sidebarNav: true, sidebarOpen: true, sidebarPulse: true, sidebarMedia: true, railWide: false, railApps: true,
     // search and web
     searchFolders: null, // null = "not chosen yet", main.js fills in the usual folders
     searchContent: true, engine: 'google', engineUrl: '', browser: 'auto', searchMode: 'nexus',

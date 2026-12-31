@@ -52,6 +52,7 @@ This guide is also inside Nexus, under Settings > Guide.
 
 ## What is in front
 
+- **Always show the sidebar:** Settings > Sidebar and tabs. The sidebar then stays where it is while you use the dashboard too. At the left edge it takes the place of the dashboard's own row of buttons, and the dashboard makes room for it.
 - **Nexus comes in front of your windows** when you choose Open dashboard in the sidebar, click the tray icon, use your shortcut, or switch to it with Alt+Tab or the Windows taskbar.
 - **It stays in front** while you use Start, the notifications, or a program on another monitor.
 - **It goes behind again** when you use a program on the same monitor.
