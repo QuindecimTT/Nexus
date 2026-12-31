@@ -6,8 +6,9 @@ import lagoon from './glimpse/lagoon.jpg';
 import moonrise from './glimpse/moonrise.jpg';
 import astrolabe from './glimpse/astrolabe.jpg';
 import skyline from './glimpse/skyline.jpg';
+import steamworks from './glimpse/steamworks.jpg';
 
-const SHOTS = { nexus, eclipse, lagoon, moonrise, astrolabe, skyline };
+const SHOTS = { nexus, eclipse, lagoon, moonrise, astrolabe, skyline, steamworks };
 export const Glimpse = ({ theme }) => <img src={SHOTS[theme]} alt="" draggable={false} />;
 
 const at = (a, r) => { const t = (a - 90) * Math.PI / 180; return [r * Math.cos(t), r * Math.sin(t)]; };

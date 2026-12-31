@@ -1,7 +1,7 @@
 {
   "name": "nexus-dashboard",
   "productName": "Nexus",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "A personal dashboard for programs, files, photos and documents.",
   "author": "QuindecimTT",
   "private": true,
@@ -14,10 +14,12 @@
     "dist": "vite build && electron-builder --win --x64 --publish never && node build/installer.js"
   },
   "dependencies": {
+    "@fontsource-variable/cinzel": "^6.0.1",
     "@fontsource-variable/cormorant-garamond": "^6.0.2",
     "@fontsource-variable/exo-2": "^6.0.2",
     "@fontsource-variable/quicksand": "^6.0.2",
     "@fontsource/marcellus": "^6.0.0",
+    "@fontsource/nixie-one": "^6.0.0",
     "@turbodocx/html-to-docx": "^1.25.0",
     "koffi": "^3.6.0",
     "yauzl": "^3.4.0"

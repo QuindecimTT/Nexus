@@ -12,6 +12,8 @@ import '@fontsource-variable/quicksand';
 import '@fontsource-variable/cormorant-garamond';
 import '@fontsource-variable/exo-2';
 import '@fontsource/marcellus';
+import '@fontsource/nixie-one';
+import '@fontsource-variable/cinzel';
 import './themes.css';
 import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';

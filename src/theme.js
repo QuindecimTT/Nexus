@@ -11,7 +11,7 @@ export const SCENES = {
   abyss: ['Abyss', ['#1f5bff', '#12c8ff', '#4b2fff', '#0aa0b8'], 'ice'], mono: ['Mono', ['#8d97ab', '#c9d2e2', '#5a6478', '#eef2f8'], 'moon'],
   eclipse: ['Eclipse', ['#ff7a2f', '#ffcf7a', '#ff3d6e', '#6a3cff'], 'sun'], lagoon: ['Lagoon', ['#19e0d0', '#2f8bff', '#ff7fb0', '#8a6bff'], 'mint'],
   moonrise: ['Moonrise', ['#ff8fbc', '#8f8bff', '#ffd0a8', '#5f7bff'], 'rose'], astrolabe: ['Astrolabe', ['#e2b566', '#4f86d8', '#f0dca8', '#2fa3a0'], 'sun'],
-  skyline: ['Skyline', ['#ff2fa0', '#19d3ff', '#8b4dff', '#ffb347'], 'rose'],
+  skyline: ['Skyline', ['#ff2fa0', '#19d3ff', '#8b4dff', '#ffb347'], 'rose'], steamworks: ['Steamworks', ['#ff8a2b', '#3fe0a8', '#ffd27a', '#b06cff'], 'sun'],
 };
 /** A theme is a place, with its own shapes, letters and colors: name, what it is, the scene it starts with, and its light. */
 export const THEMES = {
@@ -21,6 +21,7 @@ export const THEMES = {
   moonrise: ['Moonrise', 'A lake under a large moon, with blossoms and petals on the wind.', 'moonrise', '#ffb0d0'],
   astrolabe: ['Astrolabe', 'A chart of the stars with a brass dial that turns with the hours.', 'astrolabe', '#ecc57e'],
   skyline: ['Skyline', 'A neon city in the rain, mirrored in the wet street.', 'skyline', '#ff6ac6'],
+  steamworks: ['Steamworks', 'A working engine of brass and copper. Crank it, stoke it, open the valves.', 'steamworks', '#ffb25a'],
 };
 export const themeOf = (s) => (THEMES[s.theme] ? s.theme : 'nexus');
 /** What to save to change to a theme. The colors somebody had without one come back when they return. */

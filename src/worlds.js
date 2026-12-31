@@ -108,5 +108,21 @@ vec3 city(vec2 p) { float y = p.y; vec3 glow = mix(C[0], C[3], .3), c = mix(glow
   for (int i = 0; i < 2; i++) { float k = float(i); vec2 g = vec2(o.x * (70. - k * 30.) + o.y * 7., o.y * (3.2 - k) + T * (2.6 + k)); float z = h(floor(g) + k * 9.); c += mix(vec3(.7, .8, 1.), C[1], .3) * step(.86, z) * smoothstep(.12, 0., abs(fract(g.x) - .5)) * smoothstep(0., .6, fract(g.y)) * smoothstep(1., .7, fract(g.y)) * .10; }
   if (W > .001) { c *= 1. - .74 * W * smoothstep(1.1, .6, r); }` + TAIL('vec3(.008, .007, .020)');
 
+/** An engine hall: riveted plates, great wheels turning in the dark, light from the furnaces, and steam. */
+const steamworks = HEAD + `
+float cog(vec2 p, float r, float n, float a) { float l = length(p), t = atan(p.y, p.x) + a, e = r + r * .055 * smoothstep(-.35, .35, sin(t * n)); float body = smoothstep(.004, -.004, l - e), hole = smoothstep(.004, -.004, abs(l - r * .56) - r * .22) * smoothstep(.0, .06, abs(sin(t * 3.)) - .22); return body * (1. - hole) * smoothstep(-.004, .004, l - r * .09); }
+` + MAIN + `
+  vec2 p = o + M * .02, q = p * vec2(4.2, 3.4) + vec2(0., 20.); q.x += mod(floor(q.y), 2.) * .5; vec2 id = floor(q), w = fract(q); float z = h(id), grain = f(p * vec2(9., 3.)) , rust = f(p * 4.2 + 8.);
+  vec3 iron = mix(vec3(.040, .032, .030), vec3(.085, .055, .038), z * .5 + rust * .5) * (.55 + .8 * grain); float seam = min(min(w.x, 1. - w.x) / 4.2, min(w.y, 1. - w.y) / 3.4); iron *= .35 + .65 * smoothstep(0., .006, seam); iron += vec3(.09, .06, .035) * smoothstep(.0035, .006, seam) * smoothstep(.010, .007, seam) * .7;
+  vec2 rv = vec2(fract(w.x * 7.) - .5, 0.), e1 = vec2(rv.x / 29.4, (min(w.y, 1. - w.y) - .075) / 3.4), e2 = vec2((min(w.x, 1. - w.x) - .06) / 4.2, (fract(w.y * 6.) - .5) / 20.4); float l1 = length(e1), l2 = length(e2), rr = min(l1, l2); iron += vec3(.20, .13, .075) * smoothstep(.0052, .0025, rr) * .7; iron *= 1. - .5 * smoothstep(.0085, .0055, rr) * smoothstep(.0045, .0058, rr);
+  c = iron; float lampy = .5 + .5 * sin(T * .23); vec2 a1 = vec2(-.72, .30), a2 = vec2(.74, .18);
+  vec3 warm = mix(C[0], C[2], .35); c *= .35 + 2.6 * exp(-length(p - a1) * 2.6) + 2.2 * exp(-length(p - a2) * 2.8) + 1.6 * exp(-length(p - vec2(0., -.5)) * 2.2); c += warm * .05 * (exp(-length(p - a1) * 3.2) + exp(-length(p - a2) * 3.4));
+  float g1 = cog(p + M * .02 - vec2(-.60, -.16), .34, 30., T * .05), g2 = cog(p + M * .02 - vec2(.66, -.22), .29, 26., -T * .058), g3 = cog(p + M * .03 - vec2(.42, .40), .20, 18., T * .083), g4 = cog(p + M * .03 - vec2(-.34, .44), .17, 16., -T * .094);
+  float gs = max(max(g1, g2), max(g3, g4)); vec3 bronze = mix(vec3(.030, .021, .017), vec3(.12, .072, .034), .5 * grain + .5 * exp(-length(p - vec2(0., -.3)) * 1.6)); c = mix(c * (1. - .35 * gs), bronze, gs * .82);
+  c += warm * exp(-(p.y + .52) * 6.) * (.26 + .06 * sin(T * 2.1) + .05 * n(vec2(T * 3., 1.)));
+  float sm = f(vec2(p.x * 1.7 + T * .02, p.y * 1.5 - T * .055) + f(p * 2.2 - T * .03) * 1.2); c = mix(c, mix(vec3(.30, .22, .16), warm * .3, .35), smoothstep(.45, .95, sm) * .34); c += C[1] * .035 * smoothstep(.5, .9, f(p * 1.6 + vec2(T * .02, 30.))) + C[3] * .03 * smoothstep(.5, .9, f(p * 1.4 - vec2(T * .02, 50.)));
+  for (int i = 0; i < 3; i++) { float k = float(i) + 1.; vec2 g = o * (15. - k * 3.) + vec2(sin(T * .3 + o.y * 6. + k) * .3, -T * .22 * k), id2 = floor(g); float y = h(id2 + k * 13.); if (y > .84) { vec2 at = vec2(h(id2 + 3.1), h(id2 + 9.7)) * .6 + .2; float l = length(fract(g) - at); c += mix(vec3(1., .42, .10), vec3(1., .8, .4), h(id2)) * (.5 + .5 * sin(T * (2. + y * 3.) + y * 60.)) * (smoothstep(.045, 0., l) + .22 * smoothstep(.17, 0., l)) * smoothstep(.55, -.4, o.y); } }
+  if (W > .001) c *= 1. - .6 * W * smoothstep(1.12, .9, r);` + TAIL('vec3(.010, .007, .006)');
+
 /** The shader of each world, and whether the neon rings belong in it. */
-export const WORLDS = { eclipse: [eclipse, 0], lagoon: [lagoon, 0], moonrise: [moonrise, 0], astrolabe: [astrolabe, 0], skyline: [skyline, 1] };
+export const WORLDS = { eclipse: [eclipse, 0], lagoon: [lagoon, 0], moonrise: [moonrise, 0], astrolabe: [astrolabe, 0], skyline: [skyline, 1], steamworks: [steamworks, 0] };

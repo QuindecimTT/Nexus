@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { CalendarDays, ChartColumn, CheckSquare, CloudSun, Cpu, History, Images, Music, Play, Plus, RotateCcw, Search, StickyNote, TimerReset, Timer as TimerIcon, Trash2, X } from 'lucide-react';
 import { call, useNexus } from './lib.jsx';
 import { span, timerOf } from './calc.js';
+import { themeOf } from './theme.js';
 import { Btn, MenuAt, Modal, Switch } from './ui.jsx';
 
 export const COLS = 24, ROWS = 16;
@@ -20,9 +21,12 @@ const NOTES = ['#ffd75e', '#ff9ec4', '#8fe3b0', '#8ecbff', '#c9a9ff', '#ffb27a']
 export function useWide() { const q = '(min-width: 1500px) and (min-height: 780px)', [v, set] = useState(() => matchMedia(q).matches); useEffect(() => { const m = matchMedia(q), f = () => set(m.matches); m.addEventListener('change', f); return () => m.removeEventListener('change', f); }, []); return v; }
 export const placeOf = (h, key) => { const p = h.places[key], d = kindOf(h, key)?.[2] || [4, 4, 4, 4]; return Array.isArray(p) && p.length === 4 ? p : d; };
 
+/** Screws in the corners of a plate, and short pipes to the one above. A press loosens a screw. */
+function Fittings({ up }) { const [n, set] = useState([0, 0, 0]); return <span className="fit" aria-hidden>{['tl', 'tr', 'bl'].map((k, i) => <i key={k} className={k} style={{ '--n': n[i] }} onPointerDown={(e) => { e.stopPropagation(); set(n.map((v, j) => v + (j === i))); }} />)}<i className="br" />{up && <><u /><u /></>}</span>; }
+
 /** One thing on the page. Drag it by its title or by the handle at the top, and size it by the corner. */
 function Frame({ id, h, save, onRemove, children }) {
-  const ref = useRef(), [now, setNow] = useState(null), [moving, setMoving] = useState(''), [menu, setMenu] = useState(null), stop = useRef(null);
+  const { state } = useNexus(), ref = useRef(), [now, setNow] = useState(null), [moving, setMoving] = useState(''), [menu, setMenu] = useState(null), stop = useRef(null);
   const at = now || placeOf(h, id), [x, y, w, t] = at, min = kindOf(h, id)?.[3] || [3, 3];
   useEffect(() => { setNow(null); }, [h.places[id]?.join()]);
   useEffect(() => () => stop.current?.(), []);
@@ -44,6 +48,7 @@ function Frame({ id, h, save, onRemove, children }) {
     <div ref={ref} data-w={id} className={'w ' + moving + (id === 'orbit' ? ' w-orbit' : '')} style={{ left: x / COLS * 100 + '%', top: y / ROWS * 100 + '%', width: w / COLS * 100 + '%', height: t / ROWS * 100 + '%' }} onPointerDown={head}
       onContextMenu={(e) => { if (e.defaultPrevented || e.target.closest('button,input,textarea,li,.search')) return; e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, items: [['Back to its usual place', RotateCcw, () => { const { [id]: _, ...rest } = h.places; save({ places: rest }); }], ...(onRemove ? [['Take it off the page', X, onRemove]] : [])] }); }}>
       {children}
+      {id !== 'orbit' && id !== 'recent' && themeOf(state.settings) === 'steamworks' && <Fittings up={y > 0} />}
       <i className="w-grip" title="Drag to move" onPointerDown={(e) => begin(e)} aria-hidden /><i className="w-size" title="Drag to resize" onPointerDown={(e) => begin(e, true)} aria-hidden />
       {menu && <MenuAt {...menu} onClose={() => setMenu(null)} />}
     </div>

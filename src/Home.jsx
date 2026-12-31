@@ -7,6 +7,7 @@ import { Art, Still } from './Moving.jsx';
 import { MenuAt, Pick } from './ui.jsx';
 import { Ornament } from './Ornament.jsx';
 import { themeOf } from './theme.js';
+import { Machine, Nixie } from './Steam.jsx';
 import { stage } from './Backdrop.jsx';
 import { Search } from './Search.jsx';
 import { spaceApps, spaceNow } from './Spaces.jsx';
@@ -91,10 +92,11 @@ function Orbit() {
           <g key={i} className="ring"><path d={d} stroke="url(#ring)" fill="none" />
             {s.motion !== 'off' && [0, .5].map((o) => <circle key={o} r={i ? 2.4 : 3} className="mote" style={{ fill: `var(--c${i * 2 + (o ? 2 : 1)})`, color: `var(--c${i * 2 + (o ? 2 : 1)})` }}><animateMotion dur={`${46 + i * 22}s`} begin={`${-o * (46 + i * 22)}s`} repeatCount="indefinite" path={d} keyPoints={i % 2 ? '1;0' : '0;1'} keyTimes="0;1" calcMode="linear" /></circle>)}</g>); })}
       </svg>}
+      {box && themeOf(s) === 'steamworks' && <Machine W={W} H={H} r={Math.min(H * .41, W * .3)} />}
       {box && <Ornament theme={themeOf(s)} x={W / 2} y={H / 2} r={Math.min(H * .41, W * .3)} hour={now.getHours() + now.getMinutes() / 60} />}
       <div className="core">
         {s.home.greeting && <p className="greet">{greeting(now.getHours())}{s.name ? `, ${s.name}` : ''}{now.getHours() < 5 ? '?' : ''}</p>}
-        <time className="clock">{h}<i>:</i>{m}{(ap || s.seconds) && <small>{s.seconds && <span>{sec}</span>}{ap}</small>}</time>
+        <time className="clock">{themeOf(s) === 'steamworks' ? <><Nixie text={String(h)} /><i>:</i><Nixie text={String(m)} /></> : <>{h}<i>:</i>{m}</>}{(ap || s.seconds) && <small>{s.seconds && <span>{sec}</span>}{ap}</small>}</time>
         <p className="date">{longDate(now)}</p>
         <Search inputRef={searchRef} />
       </div>
@@ -113,7 +115,7 @@ function Orbit() {
 function Gauge({ label, v, text, note, c }) {
   const C = 2 * Math.PI * 34, at = Math.max(.012, Math.min(1, v || 0));
   return (
-    <div className="gauge" style={{ '--c': c }} role="img" aria-label={`${label}: ${text}. ${note || ''}`}>
+    <div className="gauge" style={{ '--c': c, '--v': at }} role="img" aria-label={`${label}: ${text}. ${note || ''}`}>
       <svg viewBox="0 0 84 84" aria-hidden><circle cx="42" cy="42" r="34" className="track" /><circle cx="42" cy="42" r="34" className="fill" strokeDasharray={`${C * at} ${C}`} transform="rotate(-90 42 42)" /></svg>
       <b>{text}</b><span>{label}</span>{note && <small>{note}</small>}
     </div>
