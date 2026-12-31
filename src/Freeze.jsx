@@ -22,11 +22,11 @@ export default function Freeze({ primary }) {
   const [until, setUntil] = useState(0);
   const typed = useRef('');
   const wait = Math.max(0, Math.ceil((until - now.getTime()) / 1000));
-  useEffect(() => { call('state').then((s) => { applyLook(s.settings); setState(s); }); call('freezeInfo').then((i) => { setInfo(i); setUntil(i.until); }); }, []);
+  useEffect(() => { call('state').then((s) => { applyLook(s.settings); setState(s); }); call('freezeInfo').then((i) => { setInfo(i); setUntil(i.until); if (i.typed) { typed.current = window.__typed = i.typed; setPin(i.typed); } }); }, []);
   useEffect(() => {
     if (!primary) return;
     let idle;
-    const show = (v) => { typed.current = v; setPin(v); };
+    const show = (v) => { typed.current = window.__typed = v; setPin(v); };
     const enter = async (auto) => {
       const code = typed.current, r = await call('unfreeze', code, auto);
       if (r.more) return; // it was only a guess that the passcode ends here, so typing goes on

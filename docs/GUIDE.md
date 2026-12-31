@@ -101,3 +101,9 @@ Windows does not let other programs replace these, so Nexus opens the Windows ve
 - The menus of the hidden icons.
 - Do not disturb and night light.
 - The window where you choose a Bluetooth device.
+
+## If a window stays black
+
+Nexus checks that its windows are really being drawn after the monitor slept, the computer was unlocked, a Freeze ended or the graphics driver restarted. A window that is not gets repaired, or made again with your typing saved first.
+
+If something still looks wrong, right-click the Nexus icon near the clock and choose **Redraw Nexus**. What happened is noted in `display.log`, in the folder `%APPDATA%\Nexus`, without anything personal.

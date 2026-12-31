@@ -110,10 +110,14 @@ function Wall({ s, still }) {
 
 export function Backdrop({ settings: s }) {
   const ref = useRef(), now = useRef();
-  const [plain, setPlain] = useState(false);
+  const [plain, setPlain] = useState(false), [turn, setTurn] = useState(0);
   const motion = s.motion === 'full' && matchMedia('(prefers-reduced-motion: reduce)').matches ? 'calm' : s.motion;
   now.current = { colors: sceneOf(s), motion, glow: s.glow, depth: s.depth };
-  useEffect(() => { if (s.wallpaper || plain) return; const stop = start(ref.current, () => now.current); if (!stop) setPlain(true); return stop || undefined; }, [!!s.wallpaper, plain]);
+  useEffect(() => { if (s.wallpaper || plain) return; const c = ref.current, stop = start(c, () => now.current); if (!stop) { setPlain(true); return; }
+    // The graphics card can forget everything, for example after a driver restarts. A new canvas then takes over.
+    let t; const lost = () => { stop(); t = setTimeout(() => (turn < 8 ? setTurn(turn + 1) : setPlain(true)), 800); };
+    c.addEventListener('webglcontextlost', lost, { once: true });
+    return () => { clearTimeout(t); c.removeEventListener('webglcontextlost', lost); stop(); }; }, [!!s.wallpaper, plain, turn]);
   if (s.wallpaper) return <Wall s={s} still={motion === 'off'} />;
-  return plain ? <div className="aurora"><i /><i /><i /><i /></div> : <canvas className="scene" ref={ref} aria-hidden />;
+  return plain ? <div className="aurora"><i /><i /><i /><i /></div> : <canvas className="scene" key={turn} ref={ref} aria-hidden />;
 }

@@ -8,7 +8,7 @@ import './home.css';
 import './files.css';
 import './deck.css';
 import './over.css';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Component, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { LayoutGrid, ChevronsLeft, ChevronsRight, ExternalLink, Maximize, Minimize, Minus, PanelLeftClose, Plus, Search as SearchIcon, Settings as Cog, Snowflake, X } from 'lucide-react';
 import { applyLook } from './theme.js';
@@ -188,4 +188,11 @@ function Main() {
 
 const q = new URLSearchParams(location.search), view = q.get('view');
 document.documentElement.dataset.view = view;
-createRoot(document.getElementById('root')).render(view === 'sidebar' ? <Sidebar /> : view === 'over' ? <Over /> : view === 'freeze' ? <Freeze primary={q.has('primary')} /> : <Main />);
+/** One mistake in drawing would otherwise leave the whole window empty. */
+class Safe extends Component {
+  state = { why: '' };
+  static getDerivedStateFromError(e) { return { why: String(e?.message || e) }; }
+  componentDidCatch(e) { call('pageFailed', view, String(e?.stack || e).slice(0, 600)).catch(() => {}); }
+  render() { return this.state.why ? view === 'main' ? <div className="oops"><h1>Something went wrong here</h1><p>{this.state.why}</p><button onClick={() => call('pageFailed', view)}>Try again</button></div> : null : this.props.children; }
+}
+createRoot(document.getElementById('root')).render(<Safe>{view === 'sidebar' ? <Sidebar /> : view === 'over' ? <Over /> : view === 'freeze' ? <Freeze primary={q.has('primary')} /> : <Main />}</Safe>);

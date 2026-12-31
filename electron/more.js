@@ -113,11 +113,12 @@ module.exports = (n) => {
   }
   function corner(what) { if (TEST) test().corner = what; if (what === 'desktop') return n.api().showDesktop(); if (what === 'space') return api.nextSpace(1); if (what === 'nexus') return n.showMain(); if (what === 'freeze') return n.api().freeze(); if (MODES.includes(what)) toggle(what); }
   /** Moving backgrounds rest while something covers them, and a game gets the keyboard and the corners to itself. */
+  let told = null; // a window made anew has to hear it again
   function look() {
     const m = n.mainWin(); if (!win32 || !m || m.isDestroyed()) return;
     const f = win32.fullScreen(), d = screen.getDisplayMatching(m.getBounds()), px = (r) => screen.dipToScreenRect(null, r), holds = (r) => { const o = px(r); return f && f.l <= o.x + 9 && f.t <= o.y + 9 && f.r >= o.x + o.width - 9 && f.b >= o.y + o.height - 9; };
-    const now = { covered: !!holds(d.workArea), game: !!f && !f.max && screen.getAllDisplays().some((x) => holds(x.bounds)) };
-    if (now.covered !== busy.covered) send(m, 'covered', now.covered); busy = now;
+    const now = { covered: n.freeze.on || !!holds(d.workArea), game: !!f && !f.max && screen.getAllDisplays().some((x) => holds(x.bounds)) };
+    if (now.covered !== busy.covered || told !== m) send(m, 'covered', now.covered); told = m; busy = now;
   }
 
   // ───────────── keys rest while a game is in front, so every key reaches it
@@ -305,6 +306,7 @@ module.exports = (n) => {
       create(); arm(); keys.onTrouble(trouble); listen(); for (const e of ['resume', 'unlock-screen']) powerMonitor.on(e, () => keys.renew(onKey)); setInterval(corners, 90); setInterval(look, 1000); setInterval(noteUse, 1000); setInterval(checkGame, 300);
       if (TEST) Object.assign(test(), { onKey, corner, keys, page: () => over, note: (exe) => n.store.quietly((d) => { d.usedApps = used.noted(d.usedApps, exe); }), over: () => ({ mode, on: over.isVisible(), at: sw?.at }) });
     },
+    renew: () => { hide(false); renewOver(); },
     resting: () => rest, checkGame,
     clipsOn: (on) => (on ? clips.start() : clips.stop()),
     stop() { keys.stop(); helper.stop(); clips?.stop(); clips?.list.filter((c) => !c.pin && c.kind === 'image').forEach((c) => { for (const x of ['.png', '-s.png']) fs.rmSync(path.join(clips.dir, c.key + x), { force: true }); }); },

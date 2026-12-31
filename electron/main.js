@@ -11,6 +11,7 @@ const web = require('./web');
 const { Library, kindOf, extOf, safeName, uniquePath, docHtml } = require('./library');
 const { SearchIndex } = require('./search');
 const { windowOf } = require('./match'), winsearch = require('./winsearch'), { isShell } = winsearch;
+const { alive, diary } = require('./alive');
 const { Updater, openSetup, PAGE } = require('./updates');
 const win32 = require('./win32');
 const bar = require('./taskbar');
@@ -24,6 +25,10 @@ app.setPath('userData', TEST ? path.join(TEST, 'data') : path.join(app.getPath('
 app.setAppUserModelId('com.nexus.dashboard');
 const DIST = path.join(__dirname, '..', 'dist');
 const ICON = path.join(DIST, 'icon.png');
+
+// Windows tells Chromium when a window cannot be seen, and it then stops drawing. After the monitor slept that sometimes
+// stayed so, which left the dashboard black. Nexus rests its moving background by itself instead.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else app.whenReady().then(start);
@@ -77,6 +82,7 @@ async function start() {
   createMain(!hidden);
   createSidebar();
   more.start();
+  watchOver();
   if (hidden) showSidebar();
   createTray();
 
@@ -173,13 +179,14 @@ const send = (win, name, payload) => { if (win && !win.isDestroyed()) win.webCon
 function createMain(show) {
   const { workArea } = screen.getPrimaryDisplay();
   const w = Math.min(1440, workArea.width - 80), h = Math.min(900, workArea.height - 80);
-  mainWin = new BrowserWindow({
+  const me = mainWin = new BrowserWindow({
     width: w, height: h, minWidth: 980, minHeight: 620, center: true, frame: false, show: false,
     backgroundColor: '#07090d', icon: ICON, title: 'Nexus', webPreferences,
   });
   guard(mainWin);
   mainWin.loadURL(page('main'));
-  mainWin.once('ready-to-show', () => { setFull(true); if (show) mainWin.show(); });
+  if (show !== null) mainWin.once('ready-to-show', () => { setFull(true); if (show) mainWin.show(); });
+  mainWin.webContents.on('render-process-gone', (_e, d) => { if (me === mainWin && !quitting && d.reason !== 'clean-exit') health.rebuild('dashboard', d.reason); });
   let flushed = false;
   mainWin.webContents.on('did-finish-load', () => mainWin.webContents.setZoomFactor(store.data.settings.textSize));
   mainWin.on('close', (e) => {
@@ -201,8 +208,54 @@ function createMain(show) {
     if (desktop() && barWin?.isVisible()) barWin.hide();
   });
   mainWin.on('blur', () => setTimeout(behind, 120));
-  mainWin.on('closed', () => { quitting = true; app.quit(); });
+  mainWin.on('closed', () => { if (me !== mainWin) return; quitting = true; app.quit(); });
 }
+
+// ───────────────────────── a window that stays black is noticed and repaired
+let health;
+/** Taken off the screen and put back, which makes Windows and Chromium start drawing it anew. */
+function wakeMain() {
+  const front = raised && inUse(mainWin);
+  mainWin.hide();
+  if (front) { mainWin.show(); mainWin.focus(); win32?.raise(mainWin); } else { mainWin.showInactive(); if (desktop() && !raised) win32?.bottom(mainWin); }
+  mainWin.webContents.invalidate();
+}
+/** A new window in the same place. What was being typed is saved first, if the old one still listens. */
+async function rebuildMain() {
+  const old = mainWin;
+  if (quitting || old.isDestroyed()) return;
+  if (!old.webContents.isCrashed()) await new Promise((ok) => { const done = () => { if (onFlushed === done) onFlushed = null; ok(); }; onFlushed = done; send(old, 'flush'); setTimeout(done, 1500); });
+  if (quitting || old.isDestroyed() || mainWin !== old) return;
+  const at = old.getBounds(), front = raised && inUse(old), was = full;
+  createMain(null);
+  const me = mainWin;
+  if (was) { me.setResizable(false); me.setMovable(false); }
+  me.setBounds(at);
+  await Promise.race([new Promise((ok) => me.webContents.once('did-finish-load', ok)), new Promise((ok) => setTimeout(ok, 6000))]);
+  if (quitting || me.isDestroyed()) return;
+  send(me, 'window', { full });
+  if (!old.isDestroyed() && old.isVisible()) {
+    if (front && !freeze.on) { me.show(); me.focus(); win32?.raise(me); } else { me.showInactive(); if (desktop()) win32?.bottom(me); }
+  }
+  if (!old.isDestroyed()) old.destroy();
+}
+async function rebuildBar() {
+  if (barGone() || quitting) return;
+  const seen = barWin.isVisible();
+  barWin.destroy(); createSidebar();
+  if (seen) barWin.webContents.once('did-finish-load', () => { if (!freeze.on) showSidebar(true); });
+}
+function watchOver() {
+  const write = diary(dataDir('display.log')), log = (t) => { write(t); if (TEST) (global.nexusTest.display ||= []).push(t); };
+  if (TEST) Object.assign(global.nexusTest, { freeze, redraw, main: () => mainWin, bar: () => barWin, shaken: (t) => health.shaken(t, 100) });
+  health = alive({ log, parts: [
+    { name: 'dashboard', win: () => (freeze.on ? null : mainWin), look: true, wake: wakeMain, rebuild: rebuildMain },
+    { name: 'sidebar', win: () => barWin, rebuild: rebuildBar },
+    { name: 'freeze', win: () => (freeze.on ? freeze.wins.find((w) => w.__primary) : null), rebuild: recover },
+  ] });
+}
+/** From the tray, for when something still looks wrong. */
+function redraw() { health.rebuild('dashboard', 'asked for'); health.rebuild('sidebar', 'asked for'); more.renew(); }
 
 // Used as the desktop, the dashboard stays behind every other window, and the sidebar appears while something else is in use.
 let raised = false, dialogs = 0;
@@ -267,6 +320,7 @@ function showMain(route) {
   barWin?.hide(); // only now: hiding the window in use first would hand the keyboard to some other program
   if (route) send(mainWin, 'route', route);
   send(mainWin, 'shown');
+  setTimeout(() => health?.check('dashboard'), 500);
 }
 
 // ───────────────────────── sidebar
@@ -286,6 +340,8 @@ function createSidebar() {
   });
   guard(barWin);
   barWin.loadURL(page('sidebar'));
+  const me = barWin;
+  barWin.webContents.on('render-process-gone', (_e, d) => { if (me === barWin && !quitting && d.reason !== 'clean-exit') health.rebuild('sidebar', d.reason); });
   barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) quitNexus(); } });
   barWin.on('show', () => { clearInterval(barPoll); barPoll = setInterval(pollBar, 60); });
   barWin.on('hide', () => { clearInterval(barPoll); barHover = false; dropBar(); send(barWin, 'hover', false); });
@@ -405,6 +461,7 @@ function createTray() {
     { label: 'Shrink to sidebar', click: unless(showSidebar) },
     { label: 'Shrink to a circle', click: unless(() => { setOrb(true); showSidebar(); }) },
     { label: 'Freeze screen', click: unless(requestFreeze) },
+    { label: 'Redraw Nexus', click: unless(redraw) },
     { type: 'separator' },
     { label: 'Quit Nexus', click: unless(quitNexus) },
   ]));
@@ -414,7 +471,7 @@ function createTray() {
 // ───────────────────────── freeze
 // Lives only in this object. Closing or restarting Nexus always starts unfrozen.
 
-const freeze = { on: false, wins: [], fails: 0, until: 0, sessionEnding: false };
+const freeze = { on: false, wins: [], old: [], fails: 0, until: 0, sessionEnding: false };
 const FREEZE_KEYS = ['Escape', 'Alt+Tab', 'Alt+Shift+Tab', 'Alt+F4', 'Alt+Escape', 'Alt+Space', 'Control+Escape', 'Control+Shift+Escape',
   'Super+D', 'Super+E', 'Super+M', 'Super+R', 'Super+S', 'Super+Tab', 'Super+X', 'Super+I', 'F11', 'PrintScreen'];
 
@@ -431,7 +488,7 @@ function requestFreeze() {
 
 async function startFreeze() {
   if (freeze.on) return;
-  freeze.on = true;
+  freeze.on = true; freeze.since = Date.now(); freeze.typed = ''; freeze.queue = null;
   freeze.heard = []; freeze.fails = 0; freeze.until = 0; freeze.guesses = 0;
   freeze.back = barWin.isVisible() ? 'bar' : 'main';
   freeze.shots = {};
@@ -454,7 +511,25 @@ async function startFreeze() {
   freeze.renew = setInterval(() => win32?.renew(), 5000);
 }
 
-const typeKey = (key) => { if (freeze.on) send(freeze.wins.find((x) => x.__primary), 'key', key); };
+let checked = 0;
+const typeKey = (key) => {
+  if (!freeze.on) return;
+  if (freeze.queue) return freeze.queue.push(key); // a new cover is still loading
+  send(freeze.wins.find((x) => x.__primary), 'key', key);
+  seeCover();
+};
+/** Someone types, so what they type has to show. */
+function seeCover() { if (Date.now() - checked > 4000) { checked = Date.now(); health.check('freeze'); } }
+/** The cover does not draw any more. Another takes its place, and what was typed so far goes along. */
+async function recover() {
+  const w = freeze.wins.find((x) => x.__primary); if (!freeze.on) return;
+  freeze.queue = [];
+  const typed = !w || w.isDestroyed() || w.webContents.isCrashed() ? '' : await Promise.race([w.webContents.executeJavaScript('window.__typed || ""').catch(() => ''), new Promise((ok) => setTimeout(ok, 500, ''))]);
+  if (!freeze.on) return;
+  freeze.typed = typed; coverScreens();
+  setTimeout(letKeysIn, 5000);
+}
+function letKeysIn() { const q = freeze.queue; freeze.queue = null; for (const k of q || []) typeKey(k); }
 /**
  * On a very busy computer Windows can lose patience with the input block and hand a key to the page as well.
  * It must count once: either the block heard it, a little earlier or later, or the page passes it on.
@@ -483,13 +558,18 @@ function coverScreens() {
     w.on('session-end', () => { freeze.sessionEnding = true; });
     // Only digits and corrections get through to the page.
     w.webContents.on('before-input-event', (e, k) => { if (!/^([0-9]|Backspace|Enter)$/.test(k.key) || k.control || k.alt || k.meta) return e.preventDefault();
-      if (win32?.active) { e.preventDefault(); if (k.type === 'keyDown' && !k.isAutoRepeat) strayKey(k.key); } });
-    w.webContents.on('render-process-gone', () => { if (freeze.on) setTimeout(coverScreens, 300); });
+      if (win32?.active) { e.preventDefault(); if (k.type === 'keyDown' && !k.isAutoRepeat) strayKey(k.key); }
+      else if (freeze.queue) { e.preventDefault(); if (k.type === 'keyDown') freeze.queue.push(k.key); } else seeCover(); });
+    w.webContents.on('render-process-gone', () => { if (freeze.on && !w.__retired) setTimeout(() => freeze.on && !w.__retired && coverScreens(), 300); });
     w.loadURL(page('freeze') + (main ? '&primary=1' : ''));
     w.once('ready-to-show', () => { if (!freeze.on) return; w.setBounds(d.bounds); if (main) { w.show(); w.focus(); lockInput(w); barWin.hide(); } else w.showInactive(); w.setBounds(d.bounds); onTop(w); });
     return w;
   });
-  for (const w of old) { w.__retired = true; if (!w.isDestroyed()) w.destroy(); }
+  // The old covers stay until the new ones are there, so nothing shows in between.
+  for (const w of old) w.__retired = true;
+  const drop = () => { for (const w of old) if (!w.isDestroyed()) w.destroy(); };
+  freeze.old.push(...old);
+  if (old.length) { freeze.wins.find((w) => w.__primary)?.once('show', () => setTimeout(drop, 200)); setTimeout(drop, 3000); }
 }
 
 const lockInput = (w) => w.webContents.executeJavaScript('window.__lock && window.__lock()', true).catch(() => {});
@@ -517,10 +597,13 @@ function endFreeze() {
   win32?.unblock();
   for (const k of FREEZE_KEYS) { try { globalShortcut.unregister(k); } catch {} }
   registerKeys(); // one of those can be a shortcut of Nexus
-  for (const w of freeze.wins) if (!w.isDestroyed()) w.destroy();
-  freeze.wins = []; freeze.shots = {};
+  // After a long time the monitor has probably slept. The dashboard is woken while the cover still hides it.
+  if (Date.now() - freeze.since > 120000 && freeze.back !== 'bar' && mainWin.isVisible()) wakeMain();
+  for (const w of [...freeze.wins, ...freeze.old]) if (!w.isDestroyed()) w.destroy();
+  freeze.wins = []; freeze.old = []; freeze.queue = null; freeze.typed = ''; freeze.shots = {};
   if (freeze.cursor) { const at = freeze.cursor; setTimeout(() => win32.moveCursor(at), 60); freeze.cursor = null; }
   if (freeze.back === 'bar') showSidebar(); else if (mainWin.isVisible()) mainWin.focus();
+  health.shaken('freeze ended', 600);
 }
 
 app.whenReady().then(() => {
@@ -1156,7 +1239,14 @@ const api = {
   freeze: () => requestFreeze(),
   freezeInfo: (_ev) => {
     const w = BrowserWindow.fromWebContents(_ev.sender);
-    return { shot: freeze.shots?.[w?.__display] || null, until: freeze.until, len: store.data.pin?.len || 4 };
+    if (w?.__primary && freeze.queue) setTimeout(letKeysIn, 200);
+    return { shot: freeze.shots?.[w?.__display] || null, until: freeze.until, len: store.data.pin?.len || 4, typed: (w?.__primary && freeze.typed) || '' };
+  },
+  /** A page could not draw itself. Without `why`, the person asks to try again. */
+  pageFailed: (_ev, view, why) => {
+    if (!why) return _ev.sender.reload();
+    const name = { main: 'dashboard', sidebar: 'sidebar', freeze: 'freeze' }[view]; if (view === 'over') more.renew();
+    if (name) health.rebuild(name, String(why).slice(0, 600));
   },
   /** `auto` means the page sent it by itself. With a passcode whose length is not known yet that may be too early, which is forgiven a few times. */
   unfreeze: (pin, auto) => {
@@ -1353,8 +1443,8 @@ more = require('./more')({
 });
 Object.assign(api, more.api);
 
-const WANTS_EVENT = new Set(['freezeInfo']);
-const FROZEN_OK = new Set(['state', 'flushed', 'freezeInfo', 'unfreeze', 'info', 'writeDoc', 'system']);
+const WANTS_EVENT = new Set(['freezeInfo', 'pageFailed']);
+const FROZEN_OK = new Set(['pageFailed', 'state', 'flushed', 'freezeInfo', 'unfreeze', 'info', 'writeDoc', 'system']);
 ipcMain.handle('nexus', async (ev, name, args) => {
   try {
     if (!ev.senderFrame?.url.startsWith('nexus://app/') || !Object.hasOwn(api, name)) throw new Error('Not allowed.');
