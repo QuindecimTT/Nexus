@@ -17,15 +17,26 @@ public static class NxHelp {
     string name; using (var h = SHA1.Create()) name = "play-" + BitConverter.ToString(h.ComputeHash(b)).Replace("-", "").Substring(0, 20).ToLower() + (b[0] == 0x89 ? ".png" : ".jpg");
     var f = Path.Combine(dir, name); if (!File.Exists(f)) File.WriteAllBytes(f, b); return name;
   }
-  static GlobalSystemMediaTransportControlsSession Now() {
-    if (man == null) man = Get(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
-    var all = man.GetSessions().ToList(); var cur = man.GetCurrentSession();
-    var on = all.FirstOrDefault(x => x.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
-    return cur != null && cur.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing ? cur : on ?? cur;
+  static bool Runs(GlobalSystemMediaTransportControlsSession s) { try { var i = s.GetPlaybackInfo(); return i != null && i.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing; } catch { return false; } }
+  /** Every program that says it has something to play, the most likely one first. The connection is made anew when Windows dropped it. */
+  static List<GlobalSystemMediaTransportControlsSession> All() {
+    for (int again = 0; ; again++) {
+      try {
+        if (man == null) man = Get(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
+        var l = man.GetSessions().ToList(); GlobalSystemMediaTransportControlsSession cur = null; try { cur = man.GetCurrentSession(); } catch { }
+        if (cur != null) l.Insert(0, cur);
+        return l.OrderBy(x => Runs(x) ? 0 : 1).ToList();
+      } catch { man = null; if (again > 0) throw; }
+    }
+  }
+  /** The first one that has a name to show. One that is closing down, or has nothing to tell, does not stand in the way of the others. */
+  static GlobalSystemMediaTransportControlsSession Now(out GlobalSystemMediaTransportControlsSessionMediaProperties p) {
+    foreach (var x in All()) { try { p = Get(x.TryGetMediaPropertiesAsync()); if (p != null && (!string.IsNullOrEmpty(p.Title) || !string.IsNullOrEmpty(p.Artist))) return x; } catch { } }
+    p = null; return null;
   }
   static object Media() {
-    var s = Now(); if (s == null) return null;
-    var p = Get(s.TryGetMediaPropertiesAsync()); var i = s.GetPlaybackInfo(); var t = s.GetTimelineProperties();
+    GlobalSystemMediaTransportControlsSessionMediaProperties p; var s = Now(out p); if (s == null) return null;
+    var i = s.GetPlaybackInfo(); var t = s.GetTimelineProperties();
     var song = s.SourceAppUserModelId + "|" + p.Title + "|" + p.Artist + "|" + p.AlbumTitle;
     if (song != lastSong) { lastSong = song; songAt = DateTime.Now; art = null; }
     if (art == null || (DateTime.Now - songAt).TotalSeconds < 7) { try { art = Save(p.Thumbnail) ?? art; } catch { } } // covers often arrive later than the name
@@ -33,7 +44,7 @@ public static class NxHelp {
       pos = t.Position.TotalSeconds, len = (t.EndTime - t.StartTime).TotalSeconds, age = t.LastUpdatedTime.Year < 2000 ? 0 : (DateTimeOffset.Now - t.LastUpdatedTime).TotalSeconds, next = i.Controls.IsNextEnabled, prev = i.Controls.IsPreviousEnabled, seek = i.Controls.IsPlaybackPositionEnabled };
   }
   static object Do(string what, string arg) {
-    var s = Now(); if (s == null) return false;
+    GlobalSystemMediaTransportControlsSessionMediaProperties p; var s = Now(out p); if (s == null) return false;
     if (what == "play") return Get(s.TryTogglePlayPauseAsync()); if (what == "next") return Get(s.TrySkipNextAsync()); if (what == "prev") return Get(s.TrySkipPreviousAsync());
     if (what == "seek") return Get(s.TryChangePlaybackPositionAsync((long)(double.Parse(arg, System.Globalization.CultureInfo.InvariantCulture) * 1e7)));
     return false;
@@ -82,16 +93,17 @@ if($x.Errors.HasErrors){ throw (($x.Errors | ? { -not $_.IsWarning } | select -F
 
 /** Keeps one hidden PowerShell with this code in it, and passes questions and answers. */
 function make(code, script, mode) {
-let child = null, asked = new Map(), next = 0, falls = 0, rest, folder = '';
+let child = null, asked = new Map(), next = 0, falls = 0, fell = 0, rest, folder = '';
 function start() {
   if (child) return child;
-  if (falls >= 3) throw new Error('Windows does not offer this here.');
+  // After three failures it is tried once a minute: a busy start of Windows, or waking up from sleep, is not a reason to stop for good.
+  if (falls >= 3 && Date.now() - fell < 60000) throw new Error('Windows does not offer this here.');
   const c = child = spawn(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoProfile', '-NonInteractive', mode, '-EncodedCommand', Buffer.from(script(folder), 'utf16le').toString('base64')],
     { windowsHide: true, env: { ...process.env, NEXUS_HELP: Buffer.from(code).toString('base64') }, stdio: ['pipe', 'pipe', 'pipe'] });
   let buf = '', err = ''; c.stdin.on('error', () => {});
   c.stdout.setEncoding('utf8').on('data', (d) => { buf += d; let i; while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (l === 'ready') { falls = 0; continue; } try { const m = JSON.parse(l); asked.get(m.id)?.(m); asked.delete(m.id); } catch {} } });
   c.stderr.on('data', (d) => { if (err.length < 6000) err += d; });
-  const over = () => { if (child !== c) return; child = null; falls++; if (err) console.error('helper:', err.replace(/<[^>]+>|_x000D__x000A_/g, ' ').slice(0, 900)); for (const [k, f] of [...asked]) { asked.delete(k); f({ error: 'Windows did not answer.' }); } };
+  const over = () => { if (child !== c) return; child = null; falls++; fell = Date.now(); if (err) console.error('helper:', err.replace(/<[^>]+>|_x000D__x000A_/g, ' ').slice(0, 900)); for (const [k, f] of [...asked]) { asked.delete(k); f({ error: 'Windows did not answer.' }); } };
   c.on('error', over); c.on('exit', over);
   return c;
 }

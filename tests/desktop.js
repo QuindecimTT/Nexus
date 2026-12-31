@@ -50,6 +50,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'nexus-desk-')); const sleep =
   // Standing in for the desktop.
   const bar0 = await app.evaluate(() => global.nexusTest.win32.taskbar()); await call('settings', { hideTaskbar: true }); await sleep(900); ok('taskbar can slide away', (await app.evaluate(() => global.nexusTest.win32.taskbar())) & 1); await call('settings', { hideTaskbar: false }); await sleep(900); ok('and comes back as it was', (await app.evaluate(() => global.nexusTest.win32.taskbar())) === bar0);
   await call('dashboard'); await call('settings', { desktopMode: true }); await sleep(600); await call('openExternalPath', 'C:\\Windows\\System32\\notepad.exe'); await sleep(2500); grab('8-desktop'); const vis = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => w.isVisible()).map((w) => w.webContents.getURL().split('view=')[1]).sort().join()); ok('as the desktop, Nexus stays behind and the sidebar appears', vis === 'main,sidebar' && await app.evaluate(({ BrowserWindow }) => { const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().includes('view=main')); return !global.nexusTest.win32.inFront(w); }), vis);
+  await require('./stays')({ app, p, call, ok });
   await require('./taskbar')({ app, p, win, call, ok });
   await require('./explorer')({ app, p, call, ok });
   ok('the Recycle Bin can be counted', (await call('bin')) !== null, JSON.stringify(await call('bin')));

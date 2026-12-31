@@ -9,6 +9,17 @@ const { LOOK, lookOf } = require('./store');
 
 module.exports = (n) => {
   const { TEST, dataDir, id, broadcast, send, shownIcon } = n, S = () => n.store.data.settings, test = () => global.nexusTest || {};
+  /** What Windows says is playing. When it says nothing, or takes long, the window of Spotify still carries the name of its song. */
+  let asking = null, mediaFault = ''; const diary = require('./alive').diary(dataDir('media.log'));
+  async function heard() {
+    asking ||= (win32 ? helper.ask('media') : Promise.resolve(null)).then((m) => ({ m }), (e) => ({ e })).then((r) => { asking = null; const t = r.e?.message || ''; if (t !== mediaFault) { mediaFault = t; diary(t || 'Windows answers again.'); } return r; });
+    const { m, e } = await Promise.race([asking, new Promise((ok) => setTimeout(ok, 3000, {}))]);
+    if (m?.playing) return m;
+    const w = n.openWindows().find((x) => /\\spotify\.exe$/i.test(x.exe) && / - /.test(x.title)); // it is only called Spotify while it is paused
+    if (w) { const i = w.title.indexOf(' - '); return { app: 'Spotify.exe', title: w.title.slice(i + 3), artist: w.title.slice(0, i), album: '', art: null, playing: true, pos: 0, len: 0, age: 0, next: true, prev: true, seek: false }; }
+    if (e) throw e;
+    return m || null;
+  }
   const MODES = ['launcher', 'start', 'switcher', 'clips', 'notices'];
   let over, mode = null, before = null, sw = null, soon = null, clips, busy = { covered: false, game: false }, away = 0, shown = null, up = 0, late = null, tookBack = false;
 
@@ -239,13 +250,13 @@ module.exports = (n) => {
     clipPin: (cid) => clips.pin(String(cid)), clipRemove: (cid) => clips.remove([String(cid)]), clipClear: () => clips.clear(),
 
     // what is playing
-    playing: async () => { const m = TEST && 'playing' in test() ? test().playing : win32 ? await helper.ask('media') : null; return m && { ...m, like: spotify.about(m) }; },
+    playing: async () => { const m = TEST && 'playing' in test() ? test().playing : await heard(); return m && { ...m, like: spotify.about(m) }; },
     playLike: (m) => spotify.like(m),
     spotifyConnect: (client) => spotify.connect(client),
     spotifyLeave: () => n.store.update((d) => { d.spotify = null; }),
     /** Hands what was typed to the search of Windows. */
     windowsSearch: async (q) => { const text = String(q).slice(0, 100); hide(false); if (TEST) test().handed = text; await n.api().panel('search'); if (win32) { await new Promise((ok) => setTimeout(ok, 750)); if (win32.inUseBeside(n.mainWin()) === 'panel') win32.write(text); } },
-    playDo: async (what, arg = '') => { if (!['play', 'next', 'prev', 'seek'].includes(what)) throw new Error('Not allowed.'); if (TEST && test().playing) { test().played = [what, arg]; if (what === 'play') test().playing.playing = !test().playing.playing; return; } if (!(await helper.ask('do', what, arg)) && what !== 'seek') return n.api().media(what); },
+    playDo: async (what, arg = '') => { if (!['play', 'next', 'prev', 'seek'].includes(what)) throw new Error('Not allowed.'); if (TEST && test().playing) { test().played = [what, arg]; if (what === 'play') test().playing.playing = !test().playing.playing; return; } if (!(await helper.ask('do', what, arg).catch(() => false)) && what !== 'seek') return n.api().media(what); },
     /** Bring the program that is playing to the front. */
     playShow: async (aumid) => { const key = String(aumid).toLowerCase().replace(/\.exe$/, ''), w = (await n.api().windows()).find((x) => x.name && (key.includes(x.name.toLowerCase()) || x.name.toLowerCase().includes(key))); if (w) goTo(w.id); else throw new Error('That program has no window open.'); },
 

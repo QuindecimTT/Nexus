@@ -8,13 +8,13 @@ import { span } from './calc.js';
 const NAMES = [[/spotify/i, 'Spotify'], [/brave/i, 'Brave'], [/chrome/i, 'Chrome'], [/msedge|edge/i, 'Edge'], [/308046B0AF4A39CB|firefox/i, 'Firefox'], [/zune|music\.ui/i, 'Media Player'], [/vlc/i, 'VLC'], [/apple.*music/i, 'Apple Music'], [/tidal/i, 'TIDAL'], [/opera/i, 'Opera']];
 export const playerName = (id = '') => NAMES.find(([r]) => r.test(id))?.[1] || id.replace(/\.exe$/i, '').split(/[!_\\/]/)[0].split('.').pop();
 
-/** Asks every two seconds while the page can be seen. */
+/** Asks every two seconds while the page can be seen, and less often while Windows does not answer. */
 export function usePlaying(on) {
   const [m, set] = useState(null), again = useRef(() => {});
   useEffect(() => {
     if (!on) { set(null); return; }
     let live = true, t, fails = 0;
-    const f = async () => { clearTimeout(t); if (!document.hidden) { try { const x = await call('playing'); fails = 0; if (live) set(x && (x.title || x.artist) ? { ...x, got: Date.now() } : null); } catch { if (++fails > 2) { if (live) set(null); return; } } } if (live) t = setTimeout(f, 2000); };
+    const f = async () => { clearTimeout(t); if (!document.hidden) { try { const x = await call('playing'); fails = 0; if (live) set(x && (x.title || x.artist) ? { ...x, got: Date.now() } : null); } catch { if (++fails > 2 && live) set(null); } } if (live) { clearTimeout(t); t = setTimeout(f, fails > 2 ? 15000 : 2000); } };
     again.current = f; f(); document.addEventListener('visibilitychange', f); return () => { live = false; clearTimeout(t); document.removeEventListener('visibilitychange', f); };
   }, [on]);
   return [m, () => setTimeout(() => again.current(), 250)];

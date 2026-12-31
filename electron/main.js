@@ -138,7 +138,7 @@ function taskbar(leaving) {
 }
 
 const KEY_ACTIONS = {
-  toggle: () => (mainWin.isVisible() && mainWin.isFocused() ? showSidebar() : showMain()),
+  toggle: () => (mainWin.isVisible() && mainWin.isFocused() && !handed ? showSidebar() : showMain()),
   freeze: () => requestFreeze(),
   launcher: () => more.toggle('launcher'), clips: () => more.toggle('clips'), switcher: () => more.toggle('switcher'), space: () => api.nextSpace(1),
 };
@@ -202,12 +202,16 @@ function createMain(show) {
     send(mainWin, 'flush');
     setTimeout(done, 2500);
   });
-  mainWin.on('focus', () => {
+  mainWin.on('focus', () => { if (!given()) used(); });
+  mainWin.on('blur', () => { handed = false; });
+  // Once Windows has given it the keyboard, a click or a letter is what shows that it is really being used.
+  mainWin.webContents.on('input-event', (_e, i) => { if (!handed || !['mouseDown', 'char', 'touchStart', 'gestureTap'].includes(i.type)) return; handed = false; if (!raised && store.data.settings.clickRaises) { raised = true; win32?.raise(mainWin); } if (desktop() && barWin?.isVisible()) barWin.hide(); });
+  const used = () => {
     // A click on the part that shows between other windows leaves them where they are, like the Windows desktop does.
     // Switching to Nexus, with Alt+Tab or its taskbar button, brings it in front.
     if (desktop() && !raised) { if (win32?.pressedOn(mainWin) && !store.data.settings.clickRaises) win32.bottom(mainWin); else raised = true; }
     if (desktop() && barWin?.isVisible()) barWin.hide();
-  });
+  };
   mainWin.on('blur', () => setTimeout(behind, 120));
   mainWin.on('closed', () => { if (me !== mainWin) return; quitting = true; app.quit(); });
 }
@@ -260,11 +264,19 @@ function redraw() { health.rebuild('dashboard', 'asked for'); health.rebuild('si
 
 // Used as the desktop, the dashboard stays behind every other window, and the sidebar appears while something else is in use.
 let raised = false, dialogs = 0;
+// When a program is closed or minimized, Windows gives the keyboard to the next window, which can be the dashboard. Nobody chose it,
+// so the sidebar stays. `last` is the window that was in use before, and `chosen` is when Nexus was last opened on purpose.
+let handed = false, last = '', chosen = 0;
+function given() {
+  handed = !!(win32 && desktop() && !freeze.on && !barGone() && barWin.isVisible() && last && Date.now() - chosen > 700 && win32.gone(last));
+  if (handed && !raised) win32.bottom(mainWin);
+  return handed;
+}
 const desktop = () => store.data.settings.desktopMode;
 const inUse = (w) => (win32 ? win32.inFront(w) : BrowserWindow.getFocusedWindow() === w);
 function behind() {
   if (!desktop() || freeze.on || dialogs || more.visible() || quitting || mainWin.isDestroyed() || barGone() || !mainWin.isVisible() || mainWin.isMinimized()) return;
-  if (inUse(mainWin)) { if (barWin.isVisible()) barWin.hide(); return; }
+  if (inUse(mainWin)) { if (barWin.isVisible() && !handed) barWin.hide(); return; }
   // Nexus in front stays there while something on another screen, or a panel such as Start, is in use.
   const beside = win32 ? win32.inUseBeside(mainWin) : 'here';
   if (raised && beside === 'ours') return;
@@ -312,7 +324,7 @@ function hideMain() {
 
 function showMain(route) {
   more.hide(false);
-  hiding = null; tidy = false;
+  hiding = null; tidy = false; chosen = Date.now(); handed = false;
   if (full) setFull(true); // the screen may have changed size since
   raised = true;
   mainWin.show();
@@ -418,7 +430,10 @@ function raiseSidebar() {
 
 function pollBar() {
   if (freeze.on || barGone()) return;
-  if (++pollBar.n % 16 === 0) raiseSidebar();
+  // Straight away when something else comes in front, and now and then for windows that put themselves on top.
+  const now = win32 && !win32.inFront(mainWin) ? win32.frontId() : last, moved = now !== '0' && now !== last;
+  if (now !== '0') { last = now; pollBar.none = 0; } else if (++pollBar.none > 10) last = '';
+  if (moved || ++pollBar.n % 5 === 0) raiseSidebar();
   if (barDrag) return;
   const c = screen.getCursorScreenPoint(), b = barWin.getBounds(), orb = orbOn();
   const w = ((barHover && store.data.settings.sidebarHover) || barPinned ? BAR.wide : BAR.slim) + BAR.margin;
@@ -435,7 +450,7 @@ function pollBar() {
   send(barWin, 'hover', over);
 }
 
-pollBar.n = 0;
+pollBar.n = pollBar.none = 0;
 
 function showSidebar(only) {
   if (freeze.on) return;
@@ -1108,7 +1123,7 @@ const api = {
   showDesktop: () => {
     const open = openWindows().filter((w) => !w.min).map((w) => w.id);
     if (TEST) global.nexusTest.cleared = open;
-    if (open.length) { putAway = open; win32?.hideAll(open); return 'cleared'; }
+    if (open.length) { putAway = open; chosen = Date.now(); win32?.hideAll(open); return 'cleared'; }
     const back = putAway; putAway = []; win32?.bringBack(back); return back.length ? 'back' : 'none';
   },
   // sending over Bluetooth

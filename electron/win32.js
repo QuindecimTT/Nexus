@@ -140,6 +140,8 @@ if (process.platform === 'win32') {
         if (!HasFormat(15) || !OpenClip(0)) return [];
         try { const g = GetClip(15); if (!g) return []; return Array.from({ length: Math.min(100, DragFile(g, 0xffffffff, null, 0)) }, (_, i) => { const b = Buffer.alloc(65536), n = DragFile(g, i, b, 32767); return b.toString('utf16le', 0, n * 2); }); } finally { CloseClip(); }
       },
+      /** Whether a window was closed, put away or minimized. */
+      gone(id) { const h = BigInt(id), four = Buffer.alloc(4); return !Alive(h) || !Visible(h) || Iconic(h) || (Attr(h, 14, four, 4) === 0 && four.readUInt32LE() !== 0); },
       minimize(id) { Show(BigInt(id), 6); },
       close(id) { Post(BigInt(id), 0x10, 0, 0); },
       sleep() { koffi.load('powrprof.dll').func('uint8 __stdcall SetSuspendState(uint8 hibernate, uint8 force, uint8 noWake)')(0, 0, 0); },
