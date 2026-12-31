@@ -97,7 +97,7 @@ function Updates({ version }) {
   const note = {
     idle: 'Looks for a newer version on GitHub.', checking: 'Searching…', current: 'You have the newest version.',
     none: 'No versions have been published on GitHub yet.', error: u.message, available: `Version ${u.version} is ready${u.size ? `, ${bytes(u.size)}` : ''}.`,
-    downloading: `Downloading version ${u.version}, ${Math.round((u.done || 0) * 100)}%`, ready: 'Nexus closes now and the setup opens. Windows may check the file first, so give it a minute.',
+    downloading: `Downloading version ${u.version}, ${Math.round((u.done || 0) * 100)}%${u.speed > 0 ? `, ${(u.speed / 1e6).toFixed(u.speed < 1e7 ? 1 : 0)} MB a second` : ''}`, ready: 'Nexus closes now and the setup opens. Windows may check the file first, so give it a minute.',
   }[u.status];
   const has = ['available', 'downloading', 'ready'].includes(u.status);
   return (

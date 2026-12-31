@@ -70,8 +70,9 @@ async function start() {
   }
   store.onChange = () => broadcast('state', store.view());
 
+  // Requests of one session share a single connection to GitHub, however many there are. So each piece of a download gets a session of its own.
   const fake = TEST && process.env.NEXUS_TEST_UPDATES; // a pretend GitHub, for the tests only
-  updater = new Updater({ version: app.getVersion(), dir: dataDir('update'), fetch: (u, o) => net.fetch(u, o), onChange: (s) => broadcast('update', s), ...(fake && { api: fake, downloads: fake }) });
+  updater = new Updater({ version: app.getVersion(), dir: dataDir('update'), fetch: (u, o, lane) => (lane ? session.fromPartition('update-' + lane) : net).fetch(u, o), onChange: (s) => broadcast('update', s), ...(fake && { api: fake, downloads: fake }) });
 
   protocol.handle('nexus', serve);
   session.defaultSession.setPermissionRequestHandler((wc, perm, cb) => cb(['pointerLock', 'keyboardLock', 'fullscreen', 'clipboard-sanitized-write'].includes(perm)));

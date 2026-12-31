@@ -45,37 +45,54 @@ class Updater {
     }
   }
 
-  /** Several pieces at once, because one connection is often slower than the line. A piece that stalls or breaks carries on from where it was. */
+  /**
+   * Several pieces at once, each over a connection of its own (`lane`), because a single connection to GitHub is often much slower than the line.
+   * One that falls far behind the others is swapped for a new one, more are added while all of them are slow, and a piece that breaks carries on from where it was.
+   */
   async pieces(file, h, got, count = file.size > 8e6 ? 6 : 1) {
-    const stop = new AbortController(), len = Math.ceil(file.size / count);
-    const piece = async (from, to) => {
+    const stop = new AbortController(), chunk = count === 1 ? file.size : this.chunk || 5e6, pace = this.pace || 2500, open = new Set(), jobs = [];
+    let next = 0, lanes = 0, swaps = 0, direct = '';
+    const piece = async (from, to, me) => {
       for (let at = from, tries = 0; at < to;) {
-        const quiet = new AbortController(), wake = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), this.patience || 20000); };
-        let timer; wake();
+        const quiet = new AbortController(), wake = () => { clearTimeout(timer); timer = setTimeout(() => quiet.abort(), this.patience || 20000); }, url = direct || file.url;
+        let timer; wake(); me.swap = () => { me.swapped = true; quiet.abort(); };
         try {
-          const r = await this.fetch(file.url, { cache: 'no-store', signal: AbortSignal.any([quiet.signal, stop.signal]), headers: { range: `bytes=${at}-${to - 1}` } });
-          if (r.status !== 206 && !(r.status === 200 && from === 0)) throw Object.assign(new Error(`The download failed (${r.status}).`), { fatal: r.status === 200 || (r.status >= 400 && r.status < 500) });
-          // A server that ignores pieces sends everything: then the first connection takes all of it.
-          if (r.status === 200) { got(-at); at = 0; to = file.size; }
-          for await (const chunk of r.body) {
+          const r = await this.fetch(url, { cache: 'no-store', signal: AbortSignal.any([quiet.signal, stop.signal]), headers: { range: `bytes=${at}-${to - 1}` } }, me.lane);
+          if (direct && url === direct && r.status >= 400) { direct = ''; throw new Error(`The download failed (${r.status}).`); } // the address GitHub gave has run out
+          if (r.status !== 206 && !(r.status === 200 && count === 1)) throw Object.assign(new Error(`The download failed (${r.status}).`), { fatal: r.status === 200 || (r.status >= 400 && r.status < 500) });
+          if (r.status === 200 && at) { got(-at); at = 0; }
+          if (r.status === 206 && /^https:/.test(r.url)) direct = r.url;
+          for await (const part0 of r.body) {
             wake();
-            const part = chunk.length > to - at ? chunk.subarray(0, to - at) : chunk;
-            await h.write(part, 0, part.length, at); at += part.length; got(part.length); tries = 0;
+            const part = part0.length > to - at ? part0.subarray(0, to - at) : part0;
+            await h.write(part, 0, part.length, at); at += part.length; me.bytes += part.length; got(part.length); tries = 0;
             if (at >= to) break;
           }
           if (at < to) throw new Error('terminated');
         } catch (e) {
-          if (stop.signal.aborted || e.fatal || ++tries > 4) throw quiet.signal.aborted ? new Error('terminated') : e;
-          await new Promise((ok) => setTimeout(ok, 500 * tries));
-        } finally { clearTimeout(timer); }
+          if (stop.signal.aborted) throw e;
+          if (me.swapped) { me.swapped = false; me.lane = ++lanes; me.bytes = 0; me.since = Date.now(); continue; }
+          if (e.fatal || ++tries > 4) throw quiet.signal.aborted ? new Error('terminated') : e;
+          me.lane = ++lanes; await new Promise((ok) => setTimeout(ok, 500 * tries));
+        } finally { clearTimeout(timer); me.swap = null; }
       }
     };
-    const jobs = Array.from({ length: count }, (_, i) => piece(i * len, Math.min(file.size, (i + 1) * len)));
-    try { await Promise.all(jobs); } catch (e) {
-      stop.abort(); await Promise.allSettled(jobs);
-      if (count > 1 && /\(200\)/.test(e.message)) { got(-Infinity); return this.pieces(file, h, got, 1); }
-      throw e;
-    }
+    const work = async () => {
+      const me = { lane: ++lanes, bytes: 0, since: Date.now() }; open.add(me);
+      try { while (next < file.size) { const from = next; next = Math.min(file.size, from + chunk); await piece(from, next, me); } } catch (e) { stop.abort(); throw e; } finally { open.delete(me); }
+    };
+    const watch = count === 1 ? null : setInterval(() => {
+      const now = Date.now(), all = [...open].filter((x) => now - x.since >= pace * .8).map((x) => ({ x, speed: x.bytes / (now - x.since) * 1000 })), best = Math.max(0, ...all.map((a) => a.speed)), sum = all.reduce((n, a) => n + a.speed, 0);
+      for (const { x, speed } of all) { if (speed < best / 4 && x.swap && swaps < 12) { swaps++; x.swap(); } else { x.bytes = 0; x.since = now; } }
+      if (all.length && sum < 3e6 && open.size < 12 && next < file.size) for (let i = 0; i < 2; i++) jobs.push(work());
+    }, pace);
+    for (let i = 0; i < count; i++) jobs.push(work());
+    try { for (let i = 0; i < jobs.length; i++) await jobs[i]; } catch (e) {
+      stop.abort(); const why = (await Promise.allSettled(jobs)).map((x) => x.reason).filter(Boolean).find((x) => x.name !== 'AbortError') || e;
+      // A server that ignores pieces sends everything each time, so it is asked once.
+      if (count > 1 && /\(200\)/.test(why.message)) { got(-Infinity); return this.pieces(file, h, got, 1); }
+      throw why;
+    } finally { clearInterval(watch); }
   }
 
   /** Download the installer and check it against GitHub's checksum. Resolves to its path. */
@@ -90,9 +107,9 @@ class Updater {
       this.set({ ...state, status: 'downloading', done: 0 });
       fs.rmSync(this.dir, { recursive: true, force: true });
       fs.mkdirSync(this.dir, { recursive: true });
-      let done = 0, told = 0;
+      let done = 0, told = 0; const seen = [];
       h = await fs.promises.open(tmp, 'wx');
-      const got = (n) => { done = Math.max(0, done + n); if (Date.now() - told > 200) { told = Date.now(); this.set({ ...state, status: 'downloading', done: Math.min(1, done / file.size) }); } };
+      const got = (n) => { done = Math.max(0, done + n); if (Date.now() - told > 200) { told = Date.now(); seen.push([told, done]); while (seen.length > 20) seen.shift(); const [t0, d0] = seen[0]; this.set({ ...state, status: 'downloading', done: Math.min(1, done / file.size), speed: told > t0 ? Math.max(0, (done - d0) / (told - t0) * 1000) : 0 }); } };
       await this.pieces(file, h, got);
       await h.close(); h = null;
       if (fs.statSync(tmp).size !== file.size || await sum(tmp) !== file.sha) throw new Error('The download did not match the file on GitHub, so it was thrown away. Try again.');

@@ -216,10 +216,19 @@ test('an update downloads in pieces, carries on after a break, and copes with a 
     r.end(b);
   });
   await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
-  const make = (s) => { const dir = path.join(tmp(), 'update'), u = new Updater({ version: '1.0.0', dir, fetch }); u.patience = 700; u.file = { name: 'a.exe', url: `http://127.0.0.1:${srv.address().port}/a.exe`, size: data.length, sha: s }; u.state = { status: 'available' }; return u; };
+  const make = (s) => { const dir = path.join(tmp(), 'update'), u = new Updater({ version: '1.0.0', dir, fetch }); u.patience = 700; u.chunk = 1.5e6; u.file = { name: 'a.exe', url: `http://127.0.0.1:${srv.address().port}/a.exe`, size: data.length, sha: s }; u.state = { status: 'available' }; return u; };
   assert.ok(fs.readFileSync(await make(sha).download()).equals(data)); assert.ok(ranges >= 8 && broken === 1 && stuck === 1, String([ranges, broken, stuck]));
   await assert.rejects(make('0'.repeat(64)).download(), /did not match/);
   plain = true; assert.ok(fs.readFileSync(await make(sha).download()).equals(data)); srv.closeAllConnections(); srv.close();
+});
+
+test('a slow connection is swapped for another one while an update downloads', async () => {
+  const { Updater } = require('../electron/updates'), crypto = require('crypto'), data = crypto.randomBytes(12e6), sha = crypto.createHash('sha256').update(data).digest('hex'), lanes = new Set();
+  // Every third connection crawls, like a bad route to GitHub does. The rest gets 4 MB a second.
+  const fetch = async (_u, o, lane) => { lanes.add(lane); const [a, b] = /(\d+)-(\d+)/.exec(o.headers.range).slice(1).map(Number), step = lane % 3 ? 2e5 : 2e3;
+    return { status: 206, url: '', body: (async function* () { for (let at = a; at <= b; at += step) { await new Promise((ok) => setTimeout(ok, 50)); if (o.signal.aborted) throw o.signal.reason; yield data.subarray(at, Math.min(b + 1, at + step)); } })() }; };
+  const u = new Updater({ version: '1.0.0', dir: path.join(tmp(), 'update'), fetch }), t = Date.now(); u.pace = 300; u.chunk = 1e6; u.file = { name: 'a.exe', url: 'https://x/a.exe', size: data.length, sha }; u.state = { status: 'available' };
+  assert.ok(fs.readFileSync(await u.download()).equals(data)); assert.ok(lanes.size > 6 && Date.now() - t < 6000, `${lanes.size} connections, ${Date.now() - t} ms`); // one crawling piece alone would take 25 seconds
 });
 
 test('the folder order chosen before 1.8 is kept', () => {
