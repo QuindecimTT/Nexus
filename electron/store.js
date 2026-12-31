@@ -11,7 +11,7 @@ const DEFAULTS = {
     // look
     scene: 'prism', accent: 'ice', accentCustom: '', motion: 'full', glow: 1, glass: true, corners: 'round', textSize: 1, wallpaper: '', dim: 0.45, palette: '', autoColor: true, musicGlow: true, depth: true,
     // instead of Windows, while Nexus is the desktop
-    winKey: true, altTab: true, ownNotices: true, clips: true, hot: { tl: 'switcher', tr: '', bl: 'start', br: 'desktop' }, units: 'auto',
+    winKey: true, altTab: true, tabStays: true, ownNotices: true, clips: true, hot: { tl: 'switcher', tr: '', bl: 'start', br: 'desktop' }, units: 'auto',
     // home page
     home: { layout: 'deck', launch: true, openBar: true, tray: true, desk: true, controls: true, note: true, system: true, tasks: true, calendar: true, spotlight: true, photosFrom: '*', photosAs: 'grid', photosCount: 20, recent: true, week: true, greeting: true, float: true, iconSize: 1, playing: true, places: {}, extra: [] },
     // sidebar

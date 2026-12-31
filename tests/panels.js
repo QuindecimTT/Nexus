@@ -28,7 +28,9 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
     input.key('Super', 'D'); await sleep(1200); ok('Windows key and D still belongs to Windows', !(await over()).mode); input.key('Super', 'D'); await sleep(1000);
   });
   await step('Alt+Tab', async () => {
-    const list = await call('windowList'); console.log('info windows', JSON.stringify(list.map((w) => [w.title, w.front]))); await T(() => { global.nexusTest.went = null; }); input.key('Alt', 'Tab'); await sleep(900); ok('Alt+Tab goes to another window', !!(await T(() => global.nexusTest.went)), await T(() => global.nexusTest.went)); grab('41-alttab-after');
+    const list = await call('windowList'); console.log('info windows', JSON.stringify(list.map((w) => [w.title, w.front]))); await T(() => { global.nexusTest.went = null; }); input.key('Alt', 'Tab'); await sleep(1200); ok('Alt+Tab opens the switcher, and it stays', (await over()).mode === 'switcher' && (await over()).on); grab('47-alttab-open'); input.key('Alt', 'Tab'); await sleep(600); ok('and the same keys close it', !(await over()).mode);
+    input.key('Alt', 'Tab'); await sleep(1000); input.key('Return'); await sleep(700); ok('Enter goes to the window', !!(await T(() => global.nexusTest.went)) && !(await over()).mode, await T(() => global.nexusTest.went)); await T(() => { global.nexusTest.went = null; });
+    await call('settings', { tabStays: false }); input.key('Alt', 'Tab'); await sleep(900); ok('or letting go of Alt does, when chosen', !!(await T(() => global.nexusTest.went)) && !(await over()).mode, await T(() => global.nexusTest.went)); await call('settings', { tabStays: true }); grab('41-alttab-after');
     await call('over', 'switcher'); await until(async () => (await over()).on); await sleep(2500); grab('42-switcher'); const shots = await call('shots'); ok('open windows have pictures', Object.keys(shots).length > 0, Object.keys(shots).length); await call('closeOver'); await sleep(500);
   });
   await step('placing', async () => {

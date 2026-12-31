@@ -52,22 +52,29 @@ module.exports = (n) => {
     // Held with Alt+Tab, a quick press only goes to the window before, without showing anything.
     const start = (((list[0].front || list[0].nexus ? 0 : -1) + step) % list.length + list.length) % list.length;
     sw = { list, at: start, hold };
-    clearTimeout(soon); soon = setTimeout(() => sw && show('switcher', { list: sw.list, index: sw.at, hold }), hold ? 130 : 0);
+    clearTimeout(soon); soon = setTimeout(() => sw && show('switcher', { list: sw.list, index: sw.at, hold }), hold && !S().tabStays ? 130 : 0);
   }
   function stepSwitcher(d) {
     if (!sw) return opening ? (pending += d) : void openTab(d);
     sw.at = (sw.at + d + sw.list.length) % sw.list.length; send(over, 'overAt', sw.at);
   }
   let opening = false, pending = 0, ended = false;
-  async function openTab(d) { opening = true; pending = 0; ended = false; try { await openSwitcher(d, true); } finally { opening = false; } if (pending) stepSwitcher(pending); if (ended) commit(); }
+  async function openTab(d) { opening = true; pending = 0; ended = false; letGo = false; try { await openSwitcher(d, true); } finally { opening = false; } if (letGo && sw) sw.hold = false; if (pending) stepSwitcher(pending); if (ended) commit(); }
   function commit() { if (opening) { ended = true; return; } if (!sw) return; const w = sw.list[sw.at]; hide(!w); sw = null; clearTimeout(soon); if (w) goTo(w.id); }
   function goTo(wid) { if (TEST) test().went = wid; if (wid === 'nexus') return n.showMain(); n.lower(); n.api().windowDo(wid, 'activate'); }
 
   // ───────────── keys and corners, while Nexus is the desktop
+  let shutTab = false, letGo = false; // letGo: Alt came up before the switcher was there
   function onKey(k) {
     if (n.freeze.on) return;
     if (k === 'start') { if (mode === 'start') hide(); else if (Date.now() - away > 250) show('start'); }
-    if (k === 'tab') stepSwitcher(1); if (k === 'tabback') stepSwitcher(-1); if (k === 'tabend') commit(); if (k === 'tabcancel') { sw = null; hide(); }
+    if (k === 'tab' || k === 'tabback') {
+      if (shutTab) return; // still the same press, repeated by the keyboard
+      if (sw && !sw.hold && S().tabStays) { shutTab = true; return hide(); } // it was left open, so the same keys close it
+      stepSwitcher(k === 'tab' ? 1 : -1);
+    }
+    if (k === 'tabend') { shutTab = false; if (!S().tabStays) commit(); else if (sw) sw.hold = false; else if (opening) letGo = true; }
+    if (k === 'tabcancel') { shutTab = false; sw = null; hide(); }
   }
   function listen() { const s = S(), on = n.desktop() && !!win32 && !rest; keys.listen({ win: on && s.winKey, tab: on && s.altTab }, (k) => { if (!busy.game || k !== 'start') onKey(k); }); }
   let rested = 0, lastCorner = '';
