@@ -58,8 +58,10 @@ export function Media({ onError = () => {}, slim, sound }) {
 }
 
 const POWER = { lock: ['Lock', Lock], sleep: ['Sleep', Moon], restart: ['Restart', RotateCcw, 'Restart the computer?'], off: ['Shut down', Power, 'Shut down the computer?'] };
-export function PowerRow() {
+/** Lock, Sleep, Restart and Shut down. With `bar`, small and without words, for the top of Orbit. */
+export function PowerRow({ bar }) {
   const { confirm, run } = useNexus();
   const go = (k) => { const [name, , ask] = POWER[k], does = () => run(() => call('power', k)); if (ask) confirm({ title: ask, text: 'Save your work in other programs first. Nexus saves its own.', ok: name, onDone: does }); else does(); };
+  if (bar) return <div className="power-bar" role="group" aria-label="Power">{Object.entries(POWER).map(([k, [t, I]]) => <button key={k} className={'p-' + k} aria-label={t} title={t} onClick={() => go(k)}><I size={16} strokeWidth={2} /></button>)}</div>;
   return <div className="power">{Object.entries(POWER).map(([k, [t, I]]) => <button key={k} className={'p-' + k} onClick={() => go(k)}><i><I size={18} strokeWidth={1.9} /></i>{t}</button>)}</div>;
 }

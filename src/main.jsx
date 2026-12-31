@@ -21,7 +21,7 @@ import { LayoutGrid, ChevronsLeft, ChevronsRight, ExternalLink, Maximize, Minimi
 import { applyLook } from './theme.js';
 import { Backdrop } from './Backdrop.jsx';
 import { LightNav, TabArt, TabEditor, tabName, useTabMenu } from './Tabs.jsx';
-import { Tubes, useSystem, useWindows } from './Live.jsx';
+import { PowerRow, Tubes, useSystem, useWindows } from './Live.jsx';
 import { useAppMenu } from './Apps.jsx';
 import { setThumbs, AppArt, Ctx, Logo, call, nx, timeParts, useClock, useNexus } from './lib.jsx';
 import { Confirm } from './ui.jsx';
@@ -78,6 +78,7 @@ function TopBar({ route, full, act, onSearch, h24 }) {
       {route.page === 'home' && <SpaceBar />}{pick && <WidgetPicker onClose={() => setPick(false)} />}
       {route.page !== 'home' && <><time>{t.h}:{t.m} {t.ap}</time><button className="top-search" onClick={onSearch}><SearchIcon size={15} />Search<kbd>Ctrl K</kbd></button></>}
       <span className="grow" />
+      {route.page === 'home' && orbit && <PowerRow bar />}
       {route.page === 'home' && orbit && <button className="w-open" onClick={() => setPick(true)} title={wide ? 'Add, remove and arrange widgets' : 'Add and remove widgets'}><LayoutGrid size={15} />Widgets</button>}
       <button aria-label="Minimize" title="Minimize" onClick={() => act('minimize')}><Minus size={16} /></button>
       <button aria-label={full ? 'Leave fullscreen' : 'Fullscreen'} title={full ? 'Leave fullscreen' : 'Fullscreen'} onClick={() => act('toggleFull')}>{full ? <Minimize size={15} /> : <Maximize size={15} />}</button>

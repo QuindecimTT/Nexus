@@ -30,6 +30,11 @@ const spot = { saved: false }, music = http.createServer((q, r) => { let b = '';
   execFileSync(WIN ? 'python' : 'python3', ['-c', "import sys;from PIL import Image,ImageDraw,ImageFilter\nim=Image.new('RGB',(600,600),(36,8,60));g=Image.new('L',(600,600),0);ImageDraw.Draw(g).ellipse((120,60,560,500),fill=255);im.paste(Image.new('RGB',(600,600),(255,96,64)),(0,0),g.filter(ImageFilter.GaussianBlur(60)));d=ImageDraw.Draw(im)\nfor i in range(12):d.line((0,360+i*i*2,600,360+i*i*2),fill=(255,200,90),width=2)\nim.save(sys.argv[1])", path.join(iconDir, 'play-test.jpg')]);
   await sleep(600);
 
+  await step('orbit has the power buttons, and asks before the big ones', async () => {
+    const b = p.getByRole('group', { name: 'Power' }), pressed = () => T(() => global.nexusTest.power); await T(() => { delete global.nexusTest.power; });
+    for (const [n, k] of [['Restart', 'restart'], ['Shut down', 'off']]) { const was = await pressed(); await b.getByRole('button', { name: n }).click(); const d = p.getByRole('dialog'); await d.getByRole('button', { name: n }).waitFor(); assert.equal(await pressed(), was, n + ' asks first'); await d.getByRole('button', { name: n }).click(); await until(async () => (await pressed()) === k); await d.waitFor({ state: 'detached' }); }
+    await b.getByRole('button', { name: 'Sleep' }).click(); await until(async () => (await pressed()) === 'sleep'); await T(() => { delete global.nexusTest.power; });
+  });
   await step('orbit has spaces, and turns into the next one', async () => {
     await shot('60-orbit'); const tabs = p.locator('.spaces [role=tab]'); assert.equal(await tabs.count(), 4); const c1 = () => p.evaluate(() => document.documentElement.style.getPropertyValue('--c1')), was = await c1();
     await tabs.filter({ hasText: 'Gaming' }).click(); await until(async () => (await c1()) !== was); await sleep(300); await shot('61-turning'); await sleep(1800); await shot('62-gaming');
