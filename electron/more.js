@@ -259,7 +259,7 @@ module.exports = (n) => {
       clips = new Clips({ dir: dataDir('clips'), pinned: n.store.data.clipPins, onChange: () => send(over, 'clips'), onPins: (l) => n.store.update((d) => { d.clipPins = l; }) });
       if (TEST) test().clips = clips; clips.tidy(); if (S().clips) clips.start();
       create(); arm(); listen(); setInterval(corners, 90); setInterval(look, 1000); setInterval(noteUse, 1000); setInterval(checkGame, 300);
-      if (TEST) Object.assign(test(), { onKey, corner, over: () => ({ mode, on: over.isVisible(), at: sw?.at }) });
+      if (TEST) Object.assign(test(), { onKey, corner, note: (exe) => n.store.quietly((d) => { d.usedApps = used.noted(d.usedApps, exe); }), over: () => ({ mode, on: over.isVisible(), at: sw?.at }) });
     },
     resting: () => rest, checkGame,
     clipsOn: (on) => (on ? clips.start() : clips.stop()),

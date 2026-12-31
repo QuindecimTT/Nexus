@@ -42,6 +42,7 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
   });
   await step('keys in a game', async () => {
     const w = (await call('windows')).find((x) => /notepad/i.test(x.exe)), held = () => T(({ globalShortcut }) => globalShortcut.isRegistered('Alt+Space')); await call('windowDo', w.id, 'activate'); await sleep(600);
+    ok('a program used outside Nexus is a recent app', await until(async () => (await call('recentApps')).some((a) => /notepad/i.test(a.exe) && a.open)), JSON.stringify((await call('recentApps')).map((a) => [a.name, a.exe])));
     input.key('Shift', 'Tab'); await sleep(600); ok('Shift+Tab is left alone', !(await over()).mode);
     await call('settings', { gameApps: [w.exe] }); ok('keys rest while a game is in front', await until(async () => !(await held()))); input.key('Alt', 'Space'); await sleep(900); ok('Alt+Space goes to the game', !(await over()).mode); input.key('Escape'); input.key('Shift', 'Tab'); await sleep(500); ok('and so does Shift+Tab', !(await over()).mode);
     await call('settings', { gameApps: [] }); ok('and they come back', await until(held)); await sleep(1200); input.key('Super'); ok('with the Windows key', await until(async () => (await over()).mode === 'start')); await call('closeOver'); await sleep(500);
