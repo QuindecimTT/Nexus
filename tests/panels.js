@@ -6,6 +6,16 @@ const theirs = () => { try { return /True/.test(execFileSync('powershell', ['-No
 module.exports = async ({ dir, app, p, win, call, ok }) => {
   const step = async (name, fn) => { try { await fn(); } catch (e) { ok(name, false, String(e.stack).split('\n').slice(0, 4).join(' | ')); } };
   const T = (f, a) => app.evaluate(f, a), over = () => T(() => global.nexusTest.over()), until = async (f, ms = 6000) => { const t = Date.now(); for (;;) { const v = await f(); if (v || Date.now() - t > ms) return v; await sleep(100); } };
+  // MEASURE: temporary
+  await call('settings', { desktopMode: true, hot: { tl: '', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000); input.key('Super'); await sleep(2000); await call('closeOver'); await sleep(800);
+  for (const [variant, mute] of [['nomask', true], ['e8', true], ['ctrl', true], ['swallow', true], ['e8', false], ['ctrl', false], ['swallow', false], ['swallow', true], ['e8', true], ['e8', false], ['swallow', false]]) {
+    const note = (await call('windows')).find((w) => /Notepad/.test(w.title)); await call('windowDo', note.id, 'activate'); await sleep(900);
+    await T((_, [variant, mute]) => { const t = global.nexusTest; t.mute = mute; t.trouble = []; t.keys.child().postMessage({ variant }); let last = ''; t.line = []; const born = t.born = Date.now(); clearInterval(t.timer); t.timer = setInterval(() => { const s = t.win32.frontSays(); if (s !== last) t.line.push([Date.now() - born, last = s]); }, 15); }, [variant, mute]); await sleep(200);
+    input.key('Super'); await sleep(1500); const open = theirs(); await T(() => global.nexusTest.keys.child().postMessage('dump')); await sleep(200);
+    console.log('MEASURE', variant, mute ? 'muted' : 'shown', 'visible=' + open, JSON.stringify(await T(() => { const t = global.nexusTest; clearInterval(t.timer); return { front: t.line, keys: t.keys.dumped.map((k) => [...k.slice(0, 4), k[4] - t.born]), trouble: t.trouble, over: t.over().mode }; })));
+    if (open) input.key('Escape'); await call('closeOver'); await sleep(900);
+  }
+  process.exit(1);
   await step('playing', async () => { const m = await call('playing'); ok('Windows answers what is playing', m === null || typeof m.title === 'string', JSON.stringify(m)); });
   await step('playing something', async () => {
     // A little song played by Nexus's own page, the way a browser would.

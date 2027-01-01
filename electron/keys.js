@@ -11,7 +11,8 @@ if (process.parentPort) {
   const say = (what) => process.parentPort.postMessage(what), msg = Buffer.alloc(48);
   // A key nobody has, pressed before the Windows key or Alt comes up again. Windows then sees a combination, and does not open its own menu.
   const OURS = 0x4e58; // marks the key Nexus lets go of itself
-  const mask = () => { Press(0xe8, 0, 0, 0n); Press(0xe8, 0, 2, 0n); };
+  let variant = '', seen = [], held = false;
+  const mask = () => { if (variant === 'nomask') return; const v = variant === 'ctrl' ? 0x11 : 0xe8; Press(v, 0, 0, 0n); Press(v, 0, 2, 0n); };
   // Nexus has to answer that Start is there. If it is stuck, the key press goes to Windows, so a menu opens either way.
   let asked = 0, wait = LATE, pressed = false;
   const askStart = () => { asked = Date.now(); wait = LATE; say({ start: asked }); };
@@ -20,6 +21,12 @@ if (process.parentPort) {
   const fn = koffi.register((code, w, l) => {
     if (code >= 0) try {
       const k = koffi.decode(l, 'NX_K'), up = (k.flags & 128) !== 0;
+      if (variant) seen.push([k.vk.toString(16), up ? 'up' : 'dn', k.flags, String(k.extra), Date.now()]);
+      if (variant === 'swallow' && k.vk !== 0xe8 && Number(k.extra) !== OURS) {
+        if (k.vk === 0x5b || k.vk === 0x5c) { if (!up) { if (alone !== 'used') { held = true; return 1; } } else if (held) { held = false; askStart(); return 1; } else alone = false; }
+        else if (held && !up) { held = false; alone = 'used'; Press(0x5b, 0, 1, BigInt(OURS)); }
+        return Next(null, code, w, l);
+      }
       if (k.vk !== 0xe8 && Number(k.extra) !== OURS) {
         // The Windows key coming up can be missed, such as after Windows+L. It does not repeat after another key, so a new press always counts.
         if (alone && k.vk !== 0x5b && k.vk !== 0x5c && Down(0x5b) >= 0 && Down(0x5c) >= 0) alone = false;
@@ -41,7 +48,7 @@ if (process.parentPort) {
   // While a game has every key, nothing is listened to at all, but this process stays, so that it is back at once.
   const install = () => { const old = hook; hook = on.win || on.tab ? SetHook(13, fn, Mod(null), 0) : null; if (old) Unhook(old); };
   setInterval(install, 15000); // Windows quietly drops a listener that was ever slow
-  process.parentPort.on('message', ({ data }) => { if (data === 'ping') say('pong'); else if (data === 'done') asked = 0; else if (data === 'taken') wait = TAKEN; else { const was = on.win || on.tab; on = data; if (was !== (on.win || on.tab)) { alone = tabbing = alt = shift = pressed = false; install(); } } });
+  process.parentPort.on('message', ({ data }) => { if (data === 'ping') say('pong'); else if (data === 'dump') { say({ dump: seen }); seen = []; } else if (data.variant) { variant = data.variant; seen = []; } else if (data === 'done') asked = 0; else if (data === 'taken') wait = TAKEN; else { const was = on.win || on.tab; on = data; if (was !== (on.win || on.tab)) { alone = tabbing = alt = shift = pressed = false; install(); } } });
   const loop = () => { Wait(0, null, false, 30, 0x4ff); while (Peek(msg, 0, 0, 0, 1)); if (pressed) { pressed = false; mask(); } unanswered(); setImmediate(loop); };
   loop(); say('ready');
 } else {
@@ -56,7 +63,7 @@ if (process.parentPort) {
       if (!child) {
         silent = 0; const born = Date.now();
         const c = child = require('electron').utilityProcess.fork(__filename, [], { serviceName: 'Nexus keys', stdio: 'ignore' });
-        c.on('message', (m) => { silent = 0; if (m === 'pong') return; if (m === 'ready') return c.postMessage(want || on); if (child !== c) return; if (m === 'late') return note('Nexus was busy, so Windows opened its own Start');
+        c.on('message', (m) => { silent = 0; if (m === 'pong') return; if (m.dump) { module.exports.dumped = m.dump; return; } if (m === 'ready') return c.postMessage(want || on); if (child !== c) return; if (m === 'late') return note('Nexus was busy, so Windows opened its own Start');
           if (m.start) { if (Date.now() - m.start > LATE - 200) return; c.postMessage('taken'); if (say('start') !== false) c.postMessage('done'); } else say(m); });
         c.on('exit', () => { if (child !== c) return; child = null; falls = Date.now() - born > 60000 ? 0 : falls + 1; note('the key listener ended and starts again'); setTimeout(() => want && module.exports.listen(want, say, true), Math.min(30000, 400 * 2 ** falls)); });
       } else child?.postMessage(on);

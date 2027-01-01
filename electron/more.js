@@ -121,6 +121,7 @@ module.exports = (n) => {
   }
   function onKey(k) {
     if (n.freeze.on) return;
+    if (TEST) { test().keys = keys; if (test().mute) return; }
     if (k === 'start') return startKey();
     if (k === 'tab' || k === 'tabback') {
       if (shutTab) return; // still the same press, repeated by the keyboard
