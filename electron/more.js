@@ -21,18 +21,20 @@ module.exports = (n) => {
     return m || null;
   }
   const MODES = ['launcher', 'start', 'switcher', 'clips', 'notices'];
-  let over, mode = null, before = null, sw = null, soon = null, clips, busy = { covered: false, game: false }, away = 0, shown = null, up = 0, late = null, tookBack = false;
+  let over, mode = null, before = null, sw = null, soon = null, clips, busy = { covered: false, game: false }, away = 0, shown = null, up = 0, late = null, took = 0, fromGame = false;
 
   // ───────────── the window that opens over everything
   function create() {
-    over = new BrowserWindow({ width: 800, height: 600, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, thickFrame: false, roundedCorners: false, icon: n.ICON, title: 'Nexus panels', webPreferences: n.webPreferences });
+    over = new BrowserWindow({ width: 800, height: 600, frame: false, transparent: true, backgroundColor: '#00000000', hasShadow: false, show: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, alwaysOnTop: true, thickFrame: false, roundedCorners: false, icon: n.ICON, title: 'Nexus panels', webPreferences: { ...n.webPreferences, backgroundThrottling: false } });
     n.guard(over); over.loadURL(n.page('over'));
     over.webContents.on('did-finish-load', () => over.webContents.setZoomFactor(S().textSize));
+    over.webContents.on('before-input-event', (e, i) => { if (i.key === 'Escape' && Date.now() < notOurs) e.preventDefault(); });
     over.webContents.on('render-process-gone', () => { mode = null; over.hide(); over.reload(); });
     const me = over, lost = () => {
       if (me !== over || !mode || me.isDestroyed() || me.isFocused() || !win32 || win32.inFront(me) || n.dialogs()) return;
       // Something else took the keyboard right as the panel opened. Take it back once, unless it was a click.
-      if (!tookBack && Date.now() - shown.at < 900 && !win32.mouseDown()) { tookBack = true; win32.raise(me); me.focus(); return setTimeout(lost, 150); }
+      // With Start that can happen a few times in a row: a full-screen game that steps aside pushes another window forward.
+      if ((mode === 'start' ? took < 6 && Date.now() - shown.at < 2000 : !took && Date.now() - shown.at < 900) && !win32.mouseDown()) { took++; win32.raise(me); me.focus(); return setTimeout(lost, 150); }
       hide(false);
     };
     over.on('blur', () => setTimeout(lost, 90));
@@ -43,10 +45,15 @@ module.exports = (n) => {
   function trouble(text) { try { const f = dataDir('keys.log'); if (fs.existsSync(f) && fs.statSync(f).size > 40000) fs.rmSync(f); fs.appendFileSync(f, `${new Date().toISOString()} ${text}\n`); } catch {} if (TEST) (test().trouble ||= []).push(text); }
   function renewOver() { const old = over; mode = null; create(); if (old && !old.isDestroyed()) old.destroy(); }
   /** The page says when a panel is really there. If it does not, the window is made again, and after that Windows opens its own Start. */
-  function certain(what, extra, again) {
+  function certain(what, extra, again, waited) {
     clearTimeout(late); const at = shown.at;
-    late = setTimeout(() => {
+    late = setTimeout(async () => {
       if (!mode || shown.at !== at || up === at) return;
+      // A game can leave so little for the rest of the computer that the answer is only late. Ask the page itself before giving up on it.
+      const there = await Promise.race([over.webContents.executeJavaScript("!!document.querySelector('.over')").catch(() => false), new Promise((ok) => setTimeout(ok, 900, null))]);
+      if (!mode || shown.at !== at || up === at) return;
+      if (there) { up = at; return; }
+      if (there === false && !waited) return certain(what, extra, again, true); // it listens, and is only not finished
       trouble(`${what} did not show${again ? ' again' : ''}`);
       if (!again) { renewOver(); show(what, extra, true); } else { hide(); if (what === 'start') n.api().panel('start'); }
     }, again ? 4000 : 1500);
@@ -55,19 +62,19 @@ module.exports = (n) => {
     if (n.freeze.on) return;
     if (!over || over.isDestroyed()) create();
     clearTimeout(soon);
-    if (!mode) before = win32?.frontId() ?? null;
+    if (!mode) { before = win32?.frontId() ?? null; fromGame = rest; }
     mode = what;
     const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     over.setBounds(d.bounds); over.webContents.setZoomFactor(S().textSize);
     over.showInactive(); win32?.topmost(over); over.focus(); win32?.raise(over); win32?.topmost(over);
-    tookBack = false; shown = { mode: what, at: Date.now(), ...extra }; send(over, 'over', shown); certain(what, extra, again);
+    took = 0; shown = { mode: what, at: Date.now(), ...extra }; send(over, 'over', shown); certain(what, extra, again);
   }
   /** `back` gives the keyboard to the window that had it before. */
   function hide(back = true) {
     clearTimeout(soon); if (!mode) return; mode = null; sw = null; away = Date.now();
     send(over, 'over', { mode: null });
     setTimeout(() => { if (!mode && !over.isDestroyed()) over.hide(); }, S().motion === 'off' ? 0 : 130);
-    if (back && before) win32?.focus(before);
+    if (back && before) { if (fromGame) win32?.activate(before); else win32?.focus(before); } // a full-screen game minimized itself, so it is opened again
   }
   const toggle = (what) => (mode === what ? hide() : what === 'switcher' ? openSwitcher() : show(what));
 
@@ -102,10 +109,15 @@ module.exports = (n) => {
     } catch (e) { trouble('Start: ' + e.message); mode = null; n.api().panel('start'); }
   }
   /** Should the Start of Windows come up as well, taking the keyboard from it closes it again. */
-  function onlyOurs(tries = 20) {
+  let notOurs = 0; // until then an Escape is meant for the Start of Windows
+  function onlyOurs(tries = 20, asked = 0) {
     if (!win32 || mode !== 'start' || !over || over.isDestroyed() || !tries) return;
-    if (win32.startInFront() && !win32.mouseDown()) { trouble('Windows opened its Start too, so it was closed'); tookBack = true; win32.raise(over); over.focus(); win32.topmost(over); }
-    setTimeout(onlyOurs, 75, tries - 1);
+    if (over.isVisible() && win32.startInFront() && !win32.mouseDown()) {
+      if (asked === 1) { notOurs = Date.now() + 250; win32.closeStart(); } // asking for the keyboard was not enough
+      win32.raise(over); over.focus(); win32.topmost(over); asked++;
+      if (asked < 3 || tries === 1) trouble(`Windows opened its Start too, so it was closed (${asked}${win32.startInFront() ? ', still there' : ''})`);
+    }
+    setTimeout(onlyOurs, 75, tries - 1, asked);
   }
   function onKey(k) {
     if (n.freeze.on) return;
@@ -118,7 +130,7 @@ module.exports = (n) => {
     if (k === 'tabend') { shutTab = false; if (!S().tabStays) commit(); else if (sw) sw.hold = false; else if (opening) letGo = true; }
     if (k === 'tabcancel') { shutTab = false; sw = null; hide(); }
   }
-  function listen() { const s = S(), on = n.desktop() && !!win32 && !rest; keys.listen({ win: on && s.winKey, tab: on && s.altTab }, onKey); }
+  function listen() { const s = S(), on = n.desktop() && !!win32; keys.listen({ win: on && s.winKey && (!rest || s.gameStart), tab: on && s.altTab && !rest }, onKey, on && rest); }
   let rested = 0, lastCorner = '';
   function corners() {
     const s = S(); if (!n.desktop() || n.freeze.on || busy.game || !Object.values(s.hot).some(Boolean)) return;
@@ -320,7 +332,7 @@ module.exports = (n) => {
       helper.setup(dataDir('icons'));
       clips = new Clips({ dir: dataDir('clips'), pinned: n.store.data.clipPins, onChange: () => send(over, 'clips'), onPins: (l) => n.store.update((d) => { d.clipPins = l; }) });
       if (TEST) test().clips = clips; clips.tidy(); if (S().clips) clips.start();
-      create(); arm(); keys.onTrouble(trouble); listen(); for (const e of ['resume', 'unlock-screen']) powerMonitor.on(e, () => keys.renew(onKey)); setInterval(corners, 90); setInterval(look, 1000); setInterval(noteUse, 1000); setInterval(checkGame, 300);
+      create(); arm(); keys.onTrouble(trouble); listen(); for (const e of ['resume', 'unlock-screen']) powerMonitor.on(e, () => keys.renew(onKey)); setInterval(corners, 90); setInterval(look, 1000); setInterval(noteUse, 1000); setInterval(checkGame, 150);
       if (TEST) Object.assign(test(), { onKey, corner, keys, page: () => over, note: (exe) => n.store.quietly((d) => { d.usedApps = used.noted(d.usedApps, exe); }), over: () => ({ mode, on: over.isVisible(), at: sw?.at }) });
     },
     renew: () => { hide(false); renewOver(); },

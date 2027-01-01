@@ -354,7 +354,7 @@ function createSidebar() {
   guard(barWin);
   barWin.loadURL(page('sidebar'));
   const me = barWin;
-  barWin.webContents.on('render-process-gone', (_e, d) => { if (me === barWin && !quitting && d.reason !== 'clean-exit') health.rebuild('sidebar', d.reason); });
+  barWin.webContents.on('render-process-gone', (_e, d) => { if (TEST) (global.nexusTest.display ||= []).push(`sidebar page ended: ${d.reason}`); if (me !== barWin || quitting || me.isDestroyed()) return; if (d.reason !== 'clean-exit') health.rebuild('sidebar', d.reason); else setTimeout(() => health.check('sidebar'), 500); });
   barWin.on('close', (e) => { if (!quitting) { e.preventDefault(); if (!freeze.on) quitNexus(); } });
   barWin.on('show', () => { clearInterval(barPoll); barPoll = setInterval(pollBar, 60); });
   barWin.on('hide', () => { clearInterval(barPoll); barHover = false; dropBar(); send(barWin, 'hover', false); });
@@ -1011,7 +1011,7 @@ const api = {
     if (has('hideTaskbar')) taskbar();
     if (has('desktopMode')) { raised = true; if (full) setFull(true); }
     if (has('desktopMode', 'winKey', 'altTab')) more.listen();
-    if (has('keysRest', 'gameApps')) more.checkGame(true);
+    if (has('keysRest', 'gameApps')) more.checkGame(true); if (has('gameStart')) more.listen();
     if (has('clips')) more.clipsOn(now.clips);
     if (has('sidebarSide', 'sidebarDisplay')) store.data.settings.sidebarOffset = 0; // chosen from a list, so back to the edge
     if (has('sidebarOrb') && orbOn() && strayOrb()) store.data.orb = null;

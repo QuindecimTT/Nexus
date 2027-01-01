@@ -36,9 +36,10 @@ if (process.parentPort) {
     } catch {}
     return Next(null, code, w, l);
   }, koffi.pointer(Hook));
-  const install = () => { const old = hook; hook = SetHook(13, fn, Mod(null), 0); if (old) Unhook(old); };
-  install(); setInterval(install, 15000); // Windows quietly drops a listener that was ever slow
-  process.parentPort.on('message', ({ data }) => { if (data === 'ping') say('pong'); else if (data === 'done') asked = 0; else if (data === 'taken') wait = TAKEN; else on = data; });
+  // While a game has every key, nothing is listened to at all, but this process stays, so that it is back at once.
+  const install = () => { const old = hook; hook = on.win || on.tab ? SetHook(13, fn, Mod(null), 0) : null; if (old) Unhook(old); };
+  setInterval(install, 15000); // Windows quietly drops a listener that was ever slow
+  process.parentPort.on('message', ({ data }) => { if (data === 'ping') say('pong'); else if (data === 'done') asked = 0; else if (data === 'taken') wait = TAKEN; else { const was = on.win || on.tab; on = data; if (was !== (on.win || on.tab)) { alone = tabbing = alt = shift = pressed = false; install(); } } });
   const loop = () => { Wait(0, null, false, 30, 0x4ff); while (Peek(msg, 0, 0, 0, 1)); if (pressed) { pressed = false; mask(); } unanswered(); setImmediate(loop); };
   loop(); say('ready');
 } else {
@@ -46,20 +47,20 @@ if (process.parentPort) {
   // A listener that no longer answers is replaced. Until the new one is there, Windows handles its keys itself.
   setInterval(() => { if (!child) return; if (++silent > 3) { note('the key listener stopped answering'); child.kill(); } else child.postMessage('ping'); }, 4000).unref?.();
   module.exports = {
-    /** `on` is { win, tab }. With both off nothing runs. */
-    listen(on, say) {
-      want = on.win || on.tab ? on : null;
+    /** `on` is { win, tab }. With both off nothing runs, unless it only `rests` for a game. */
+    listen(on, say, rests) {
+      want = on.win || on.tab || rests ? on : null;
       if (!want) { const c = child; child = null; c?.kill(); return; }
       if (!child) {
         silent = 0; const born = Date.now();
         const c = child = require('electron').utilityProcess.fork(__filename, [], { serviceName: 'Nexus keys', stdio: 'ignore' });
         c.on('message', (m) => { silent = 0; if (m === 'pong') return; if (m === 'ready') return c.postMessage(want || on); if (child !== c) return; if (m === 'late') return note('Nexus was busy, so Windows opened its own Start');
           if (m.start) { if (Date.now() - m.start > LATE - 200) return; c.postMessage('taken'); if (say('start') !== false) c.postMessage('done'); } else say(m); });
-        c.on('exit', () => { if (child !== c) return; child = null; falls = Date.now() - born > 60000 ? 0 : falls + 1; note('the key listener ended and starts again'); setTimeout(() => want && module.exports.listen(want, say), Math.min(30000, 400 * 2 ** falls)); });
+        c.on('exit', () => { if (child !== c) return; child = null; falls = Date.now() - born > 60000 ? 0 : falls + 1; note('the key listener ended and starts again'); setTimeout(() => want && module.exports.listen(want, say, true), Math.min(30000, 400 * 2 ** falls)); });
       } else child?.postMessage(on);
     },
     /** After sleep or the lock screen a listener can be dead without knowing it. */
-    renew(say) { if (!want || !child) return; const c = child; child = null; c.kill(); this.listen(want, say); },
+    renew(say) { if (!want || !child) return; const c = child; child = null; c.kill(); this.listen(want, say, true); },
     onTrouble(fn) { note = fn; },
     child: () => child,
     stop() { want = null; const c = child; child = null; c?.kill(); },

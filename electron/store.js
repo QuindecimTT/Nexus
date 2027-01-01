@@ -26,7 +26,7 @@ const DEFAULTS = {
     // freeze
     freezeStyle: 'aurora', freezeText: '', freezeClock: true, freezeIdle: 0, freezeAuto: false,
     // shortcuts and updates
-    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L', launcher: 'Alt+Space', clips: 'Control+Alt+V', switcher: '', space: 'Control+Alt+S' }, keysRest: true, gameApps: [], updateOnStart: false,
+    keys: { toggle: 'Control+Alt+Space', freeze: 'Control+Alt+L', launcher: 'Alt+Space', clips: 'Control+Alt+V', switcher: '', space: 'Control+Alt+S' }, keysRest: true, gameStart: true, gameApps: [], updateOnStart: false,
   },
   pin: null, // { salt, hash } of the freeze passcode
   apps: [], // `page` is the id of the custom tab an icon lives on, or empty for Programs

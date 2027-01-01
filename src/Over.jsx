@@ -1,5 +1,5 @@
 // The panels that open over every program: the launcher, Start, the window switcher, the clipboard and the notifications.
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppWindow, ArrowUpRight, Bell, BellOff, Calculator, Check, ChevronLeft, ChevronRight, ClipboardList, Copy, FileText, Files as FilesIcon, Globe, Image as ImageIcon, LayoutGrid, Link2, Lock, LogOut, Minus, Moon, Palette, Pin, PinOff, Plus, Power, RotateCcw, Search, Settings2, Snowflake, Timer, Trash2, Type, X } from 'lucide-react';
 import { AppArt, Ctx, KIND, KindIcon, Logo, ago, call, docTitle, iconUrl, longDate, nx, setThumbs, thumb, timeParts, useClock, useNexus } from './lib.jsx';
 import { applyLook } from './theme.js';
@@ -21,7 +21,7 @@ export default function Over() {
   const ctx = useMemo(() => ({ state, run, toast }), [state]);
   const Panel = { launcher: Launcher, start: Start, switcher: Switcher, clips: Clips, notices: Notices }[now.mode];
   useEffect(() => { const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); close(); } }; addEventListener('keydown', key); return () => removeEventListener('keydown', key); }, []);
-  useEffect(() => { if (state && now.mode) call('overUp', now.at); }, [!state, now.at]);
+  useLayoutEffect(() => { if (state && now.mode) call('overUp', now.at); }, [!state, now.at]);
   if (!state || !Panel) return null;
   setThumbs(state);
   return <Ctx.Provider value={ctx}><div className={'over o-' + now.mode} key={now.at} onMouseDown={(e) => { if (e.target === e.currentTarget || e.target.dataset.out !== undefined) close(); }}><Panel now={now} />{msg && <div className="toast bad" role="status">{msg}</div>}</div></Ctx.Provider>;

@@ -178,6 +178,10 @@ const spot = { saved: false }, music = http.createServer((q, r) => { let b = '';
     await T(() => { for (const k of ['playing', 'notices', 'shots', 'windows', 'store', 'indexed']) delete global.nexusTest[k]; });
     await require('./panels')({ dir, app, p, win: page, call, ok: (n, v, x = '') => { console.log(v ? 'ok  ' : 'FAIL', n, x); if (!v) bad++; } });
   }
+  if (!WIN) await step('a slow panel is not thrown away', async () => {
+    const id = () => T(() => global.nexusTest.page().id), was = await id(); await T(() => { global.nexusTest.trouble = []; global.nexusTest.page().webContents.executeJavaScript('{ const t = Date.now(); while (Date.now() - t < 2100); }').catch(() => {}); }); await sleep(100); await T(() => { global.nexusTest.onKey('start'); });
+    await sleep(4200); assert.equal(await id(), was); assert.deepEqual(await T(() => global.nexusTest.trouble), []); const s = await T(() => global.nexusTest.over()); assert.equal(s.mode, 'start'); assert.ok(s.on); await T(() => { global.nexusTest.onKey('start'); }); await sleep(500); assert.equal((await T(() => global.nexusTest.over())).mode, null);
+  });
   if (!WIN) await step('a stuck panel is made again', async () => {
     await T(() => { global.nexusTest.page().webContents.executeJavaScript('for(;;);').catch(() => {}); }); await sleep(200); const old = await T(() => global.nexusTest.page().id); await T(() => { global.nexusTest.onKey('start'); });
     const again = await until(async () => (await T(() => global.nexusTest.page().id)) !== old && app.windows().find((w) => w !== o && w.url().includes('view=over')), 8000); await again.locator('.start-menu').waitFor(); await sleep(400);

@@ -140,7 +140,8 @@ function Games() {
   const [s, save] = useSave(), [apps, set] = useState([]), low = (p) => p.toLowerCase(), on = (x) => s.gameApps.some((g) => low(g) === low(x));
   useEffect(() => { call('recentApps').then((l) => set(l.filter((a) => /\.exe$/i.test(a.exe))), () => {}); }, []);
   const all = [...s.gameApps.filter((g) => !apps.some((a) => low(a.exe) === low(g))).map((g) => ({ key: g, exe: g, name: g.split(/[\\/]/).pop().replace(/\.exe$/i, '') })), ...apps];
-  return <Group title="While you play"><Flip k="keysRest" title="Let games have every key" note="While a game is in front, Nexus lets go of all its shortcuts, the Windows key and Alt+Tab. They work again as soon as you leave the game. Full-screen games and games from Steam, Epic and other stores are noticed by themselves." />
+  return <Group title="While you play"><Flip k="keysRest" title="Let games have every key" note="While a game is in front, Nexus lets go of its shortcuts and Alt+Tab. They work again as soon as you leave the game. Full-screen games and games from Steam, Epic and other stores are noticed by themselves." />
+    {s.keysRest && s.desktopMode && s.winKey && <Flip k="gameStart" title="But the Windows key opens the Nexus menu" note="With this off, it opens the menu of Windows while you play." />}
     {s.keysRest && all.length > 0 && <Row title="Also count these as games" note="For games that run in a window, or any program that needs its own keys. Programs you used lately are listed here." />}
     {s.keysRest && all.length > 0 && <div className="game-list">{all.map((a) => <button key={a.key} aria-pressed={on(a.exe)} onClick={() => save({ gameApps: on(a.exe) ? s.gameApps.filter((g) => low(g) !== low(a.exe)) : [...s.gameApps, a.exe] })}><AppArt app={a} size={26} />{a.name}{on(a.exe) && <Check size={15} />}</button>)}</div>}</Group>;
 }
