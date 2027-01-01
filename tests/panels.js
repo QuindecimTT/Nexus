@@ -1,6 +1,8 @@
 // Windows only: the panels, the Windows key, Alt+Tab, placing windows, the clipboard, what is playing and notifications. Called from desktop.js.
 const input = require('./input'), { grab } = require('./screen'); const { execFileSync, spawn } = require('child_process');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Whether Windows says that its own Start is open. */
+const theirs = () => { try { return /True/.test(execFileSync('powershell', ['-NoProfile', '-Command', `Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; [ComImport, Guid("2246EA2D-CAEA-4444-A3C4-6DE827E44313"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)] public interface IVis { [PreserveSig] int On(IntPtr m, out int v); [PreserveSig] int Launcher([MarshalAs(UnmanagedType.Bool)] out bool v); } public static class V { public static bool Get() { var o = (IVis)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("7E5FE3D9-985F-4908-91F9-EE19F9FD1514"))); bool v; Marshal.ThrowExceptionForHR(o.Launcher(out v)); return v; } }'; [V]::Get()`]).toString()); } catch (e) { console.log('could not ask about Start', String(e.message).slice(0, 300)); return false; } };
 module.exports = async ({ dir, app, p, win, call, ok }) => {
   const step = async (name, fn) => { try { await fn(); } catch (e) { ok(name, false, String(e.stack).split('\n').slice(0, 4).join(' | ')); } };
   const T = (f, a) => app.evaluate(f, a), over = () => T(() => global.nexusTest.over()), until = async (f, ms = 6000) => { const t = Date.now(); for (;;) { const v = await f(); if (v || Date.now() - t > ms) return v; await sleep(100); } };
@@ -24,7 +26,9 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
   await call('settings', { desktopMode: true, hot: { tl: 'switcher', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000);
   await step('Windows key', async () => {
     input.key('Super'); const o = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(900); grab('40-start'); ok('the Windows key opens the Start of Nexus', o, JSON.stringify(await over()));
-    ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode);
+    ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); ok('and Windows keeps its own closed', !theirs(), String(theirs())); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode); ok('without opening the one of Windows', !theirs());
+    // Slow, but not stuck: still only one menu.
+    for (const ms of [700, 1100]) { const slow = T((_, n) => { setTimeout(() => { const t = Date.now(); while (Date.now() - t < n); }, 150); }, ms); await slow; await sleep(160); input.key('Super'); const up = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(1700); ok('a slow moment still opens only one menu', up && (await over()).mode === 'start' && !theirs(), JSON.stringify([ms, await over(), await T(() => global.nexusTest.trouble || [])])); await call('closeOver'); await sleep(700); }
     input.key('Super', 'D'); await sleep(1200); ok('Windows key and D still belongs to Windows', !(await over()).mode); input.key('Super', 'D'); await sleep(1000);
   });
   await step('Windows key, whatever happens', async () => {
@@ -36,7 +40,7 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
     // The page of the panels is stuck.
     await T(() => { global.nexusTest.page().webContents.executeJavaScript('for(;;);').catch(() => {}); }); await sleep(300); const old = await T(() => global.nexusTest.page().id); input.key('Super'); await sleep(5000); ok('and with a stuck page, which is made again', await start() && (await T(() => global.nexusTest.page().id)) !== old, JSON.stringify(await T(() => global.nexusTest.trouble))); grab('48-start-again'); await away();
     // All of Nexus is stuck. Windows opens its own Start.
-    const busy = T(() => { const t = Date.now(); while (Date.now() - t < 9000); }); await sleep(300); input.key('Super'); await sleep(2500); grab('49-windows-start'); await busy; await sleep(800); const said = await T(() => global.nexusTest.trouble || []); ok('and with Nexus stuck, Windows opens its own', said.some((x) => /own Start/.test(x)) && !(await over()).mode, JSON.stringify([said, await over(), await T(() => global.nexusTest.win32.inUseBeside(global.nexusTest.page()))]));
+    const busy = T(() => { const t = Date.now(); while (Date.now() - t < 9000); }); await sleep(300); input.key('Super'); await sleep(2500); grab('49-windows-start'); console.log('the Start of Windows can be seen now:', theirs()); await busy; await sleep(800); const said = await T(() => global.nexusTest.trouble || []); ok('and with Nexus stuck, Windows opens its own', said.some((x) => /own Start/.test(x)) && !(await over()).mode, JSON.stringify([said, await over(), await T(() => global.nexusTest.win32.inUseBeside(global.nexusTest.page()))]));
     input.key('Escape'); await sleep(700); input.key('Super'); ok('and it works again afterwards', await start()); await away();
   });
   await step('Alt+Tab', async () => {

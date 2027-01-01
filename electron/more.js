@@ -98,8 +98,14 @@ module.exports = (n) => {
   function startKey() {
     try {
       if (mode === 'start' && over && !over.isDestroyed() && over.isVisible() && up === shown.at) return hide(); // it is really there, so the same key closes it
-      if (Date.now() - away > 120) show('start');
+      if (Date.now() - away > 120) { show('start'); onlyOurs(); }
     } catch (e) { trouble('Start: ' + e.message); mode = null; n.api().panel('start'); }
+  }
+  /** Should the Start of Windows come up as well, taking the keyboard from it closes it again. */
+  function onlyOurs(tries = 20) {
+    if (!win32 || mode !== 'start' || !over || over.isDestroyed() || !tries) return;
+    if (win32.startInFront() && !win32.mouseDown()) { trouble('Windows opened its Start too, so it was closed'); tookBack = true; win32.raise(over); over.focus(); win32.topmost(over); }
+    setTimeout(onlyOurs, 75, tries - 1);
   }
   function onKey(k) {
     if (n.freeze.on) return;

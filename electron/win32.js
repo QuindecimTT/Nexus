@@ -140,6 +140,8 @@ if (process.platform === 'win32') {
         if (!HasFormat(15) || !OpenClip(0)) return [];
         try { const g = GetClip(15); if (!g) return []; return Array.from({ length: Math.min(100, DragFile(g, 0xffffffff, null, 0)) }, (_, i) => { const b = Buffer.alloc(65536), n = DragFile(g, i, b, 32767); return b.toString('utf16le', 0, n * 2); }); } finally { CloseClip(); }
       },
+      /** Whether the Start menu of Windows, or its search, has the keyboard. */
+      startInFront() { const h = BigInt(Front()), four = Buffer.alloc(4); if (!h) return false; Pid(h, four); return /\\(StartMenuExperienceHost|SearchHost|SearchApp)\.exe$/i.test(exeOf(four.readUInt32LE())); },
       /** Whether a window was closed, put away or minimized. */
       gone(id) { const h = BigInt(id), four = Buffer.alloc(4); return !Alive(h) || !Visible(h) || Iconic(h) || (Attr(h, 14, four, 4) === 0 && four.readUInt32LE() !== 0); },
       minimize(id) { Show(BigInt(id), 6); },
