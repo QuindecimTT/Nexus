@@ -1,3 +1,4 @@
+import { quality } from './quality.js';
 import { useEffect, useRef, useState } from 'react';
 import { sceneOf, themeOf } from './theme.js';
 import { WORLDS } from './worlds.js';
@@ -84,18 +85,15 @@ function start(canvas, get, world) {
   const tex = gl.createTexture(), small = gl.createFramebuffer(); let sw = 0, sh = 0;
   gl.bindTexture(gl.TEXTURE_2D, tex);
   for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  const best = world ? Math.min(1.3, devicePixelRatio) : .7, least = world ? .45 : .3; let calm = 0, rose = 0, wait = 6000;
-  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, scale = best, fine = 1, slow = 0, count = 0, ring = [0, 0, 1, 0], gap = 0, shown = null, mix = null, look = [0, 0];
+  const card = gl.getExtension('WEBGL_debug_renderer_info'), q = quality({ best: world ? Math.min(1.3, devicePixelRatio) : .7, least: world ? .45 : .3, weak: /swiftshader|llvmpipe|basic render|software/i.test(card ? gl.getParameter(card.UNMASKED_RENDERER_WEBGL) : '') });
+  let raf, last = 0, drawn = 0, time = 40 + Math.random() * 200, ring = [0, 0, 1, 0], shown = null, mix = null, look = [0, 0];
   const loop = (now) => {
     raf = requestAnimationFrame(loop);
-    if (stage.covered) { last = now; return; }
+    if (stage.covered) { last = now; q.frame(now, 0, false); return; }
     const { colors, motion, glow, depth } = get(), still = motion === 'off';
     const step = now - last; last = now;
-    // Slow graphics get a coarser background first, then coarser rings, then fewer frames.
-    // A slow moment passes, for example while a game loads. The quality then comes back, and each time that turns out to be too early it waits longer.
-    if (!still && step < 2500) { slow += step; if (++count >= 24 || (count >= 5 && slow > 900)) { const avg = slow / count; slow = count = 0;
-      if (avg > 26) { calm = 0; if (rose && now - rose < 9000) wait = Math.min(600000, wait * 3); rose = 0; if (!gap) { if (scale > least) scale = Math.max(least, scale * (avg > 90 ? .5 : .72)); else if (fine > .5) fine *= .7; else gap = avg * 5; } }
-      else if (avg < 20 && (gap || fine < 1 || scale < best)) { calm ||= now; if (now - calm > wait) { calm = now; rose = now; if (gap) gap = 0; else if (fine < 1) fine = Math.min(1, fine / .7); else scale = Math.min(best, scale / .72); } } } }
+    if (!still) q.frame(now, step, document.hasFocus() && !document.hidden);
+    const { scale, fine, gap } = q;
     if (now - drawn < (gap || (motion === 'calm' ? 40 : world ? 28 : 15))) return;
     const dt = Math.min(.1, (now - drawn) / 1000); drawn = now;
     const W = innerWidth, H = innerHeight, w = Math.round(W * scale), h = Math.round(H * scale), px = devicePixelRatio * fine, fw = Math.round(W * px), fh = Math.round(H * px), to = stage.ring;

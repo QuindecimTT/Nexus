@@ -270,3 +270,18 @@ test('programs of the Store join the others once', () => {
   assert.deepEqual(l.map((x) => x.path), ['shell:AppsFolder\\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App']); assert.ok(isShell(l[0].path)); assert.ok(!isShell('shell:startup')); assert.ok(!isShell('shell:AppsFolder\\a" b'));
   assert.equal(familyOf('C:\\Program Files\\WindowsApps\\Microsoft.WindowsNotepad_11.2_x64__8wekyb3d8bbwe\\Notepad\\Notepad.exe'), 'microsoft.windowsnotepad_8wekyb3d8bbwe'); assert.equal(familyOf('C:\\a.exe'), null);
 });
+
+test('the background stays sharp while programs are switched, and comes back after a slow moment', async () => {
+  const { quality } = await import('../src/quality.js'), best = 1.3, least = .45;
+  const run = (q, t, ms, step, used) => { for (const end = t + ms; t < end;) { t += step; q.frame(t, step, used); } return t; }, sharp = (q) => q.scale === best && q.fine === 1 && !q.gap;
+  // Back and forth between programs for two minutes: Windows draws about once a second, with and without Nexus in use.
+  let q = quality({ best, least }), t = 0; for (let i = 0; i < 20; i++) { t = run(q, t, 3000, 800, false); t = run(q, t, 1600, 800, true); t = run(q, t, 1400, 16.7, true); } assert.ok(sharp(q), JSON.stringify(q));
+  // A graphics card that really is busy gets less to do, never with long waits, and all of it comes back.
+  t = run(q, t, 20000, 60, true); assert.equal(q.scale, least); assert.ok(q.gap <= 70); t = run(q, t, 7000, 16.7, true); assert.ok(sharp(q), JSON.stringify(q));
+  // Also on a screen that shows 50 pictures a second.
+  q = quality({ best, least }); t = run(q, 0, 9000, 60, true); assert.ok(!sharp(q)); run(q, t, 8000, 20, true); assert.ok(sharp(q));
+  // One that can never do it is not asked again and again.
+  q = quality({ best, least }); t = 0; let tries = 0; for (let i = 0; i < 4000; i++) { const was = sharp(q); t = run(q, t, 150, sharp(q) ? 40 : 16.7, true); if (!was && sharp(q)) tries++; } assert.ok(tries <= 6, String(tries));
+  // Without a graphics card, every slow frame counts.
+  q = quality({ best, least, weak: true }); run(q, 0, 30000, 600, false); assert.ok(q.scale === least && q.gap > 500);
+});
