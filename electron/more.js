@@ -62,7 +62,8 @@ module.exports = (n) => {
     if (n.freeze.on) return;
     if (!over || over.isDestroyed()) create();
     clearTimeout(soon);
-    if (!mode) { before = win32?.frontId() ?? null; fromGame = rest; }
+    if (!mode) { before = win32 && !win32.startInFront() ? win32.frontId() : null; // going back to the Start of Windows would open it again
+       fromGame = rest; }
     mode = what;
     const d = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
     over.setBounds(d.bounds); over.webContents.setZoomFactor(S().textSize);
@@ -121,7 +122,6 @@ module.exports = (n) => {
   }
   function onKey(k) {
     if (n.freeze.on) return;
-    if (TEST) { test().keys = keys; if (test().mute) return; }
     if (k === 'start') return startKey();
     if (k === 'tab' || k === 'tabback') {
       if (shutTab) return; // still the same press, repeated by the keyboard

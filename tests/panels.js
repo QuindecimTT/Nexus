@@ -6,16 +6,6 @@ const theirs = () => { try { return /True/.test(execFileSync('powershell', ['-No
 module.exports = async ({ dir, app, p, win, call, ok }) => {
   const step = async (name, fn) => { try { await fn(); } catch (e) { ok(name, false, String(e.stack).split('\n').slice(0, 4).join(' | ')); } };
   const T = (f, a) => app.evaluate(f, a), over = () => T(() => global.nexusTest.over()), until = async (f, ms = 6000) => { const t = Date.now(); for (;;) { const v = await f(); if (v || Date.now() - t > ms) return v; await sleep(100); } };
-  // MEASURE: temporary
-  await call('settings', { desktopMode: true, hot: { tl: '', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000); input.key('Super'); await sleep(2000); await call('closeOver'); await sleep(800);
-  for (const [variant, mute] of [['nomask', true], ['e8', true], ['ctrl', true], ['swallow', true], ['e8', false], ['ctrl', false], ['swallow', false], ['swallow', true], ['e8', true], ['e8', false], ['swallow', false]]) {
-    const note = (await call('windows')).find((w) => /Notepad/.test(w.title)); await call('windowDo', note.id, 'activate'); await sleep(900);
-    await T((_, [variant, mute]) => { const t = global.nexusTest; t.mute = mute; t.trouble = []; t.keys.child().postMessage({ variant }); let last = ''; t.line = []; const born = t.born = Date.now(); clearInterval(t.timer); t.timer = setInterval(() => { const s = t.win32.frontSays(); if (s !== last) t.line.push([Date.now() - born, last = s]); }, 15); }, [variant, mute]); await sleep(200);
-    input.key('Super'); await sleep(1500); const open = theirs(); await T(() => global.nexusTest.keys.child().postMessage('dump')); await sleep(200);
-    console.log('MEASURE', variant, mute ? 'muted' : 'shown', 'visible=' + open, JSON.stringify(await T(() => { const t = global.nexusTest; clearInterval(t.timer); return { front: t.line, keys: t.keys.dumped.map((k) => [...k.slice(0, 4), k[4] - t.born]), trouble: t.trouble, over: t.over().mode }; })));
-    if (open) input.key('Escape'); await call('closeOver'); await sleep(900);
-  }
-  process.exit(1);
   await step('playing', async () => { const m = await call('playing'); ok('Windows answers what is playing', m === null || typeof m.title === 'string', JSON.stringify(m)); });
   await step('playing something', async () => {
     // A little song played by Nexus's own page, the way a browser would.
@@ -33,14 +23,16 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
     execFileSync('powershell', ['-NoProfile', '-STA', '-Command', "Add-Type -AssemblyName System.Windows.Forms; $d=New-Object Windows.Forms.DataObject; $d.SetText('hunter2'); $d.SetData('ExcludeClipboardContentFromMonitorProcessing',[byte[]](1,0,0,0)); [Windows.Forms.Clipboard]::SetDataObject($d,$true)"]); await sleep(1600); ok('a password is left out', !(await call('clips')).some((c) => c.text === 'hunter2'));
     const f = (await call('clips')).find((c) => c.files); await call('clipTake', f.id); ok('files can be put back', /win\.ini/i.test(execFileSync('powershell', ['-NoProfile', '-Command', '(Get-Clipboard -Format FileDropList).FullName']).toString()));
   });
+  // Which window was in front, and when, for when a menu opens that should not.
+  await T(() => { const t = global.nexusTest, born = Date.now(); let last = ''; t.fronts = []; t.watch = setInterval(() => { const s = t.win32.frontSays(); if (s !== last) t.fronts.push([Date.now() - born, last = s]); }, 15); }); const fronts = (what) => T((_, what) => { global.nexusTest.fronts.push(what); }, what);
   await call('settings', { desktopMode: true, hot: { tl: 'switcher', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000);
   await step('Windows key', async () => {
     await T(() => { global.nexusTest.trouble = []; });
-    input.key('Super'); const o = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(900); grab('40-start'); ok('the Windows key opens the Start of Nexus', o, JSON.stringify(await over()));
-    ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); ok('and Windows keeps its own closed', !theirs(), String(theirs())); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode); ok('without opening the one of Windows', !theirs());
+    await fronts('open'); input.key('Super'); const o = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(900); grab('40-start'); ok('the Windows key opens the Start of Nexus', o, JSON.stringify(await over()));
+    ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); ok('and Windows keeps its own closed', !theirs(), String(theirs())); await fronts('close'); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode); ok('without opening the one of Windows', !theirs());
     // Slow, but not stuck: still only one menu.
-    for (const ms of [700, 1100]) { const slow = T((_, n) => { setTimeout(() => { const t = Date.now(); while (Date.now() - t < n); }, 150); }, ms); await slow; await sleep(160); input.key('Super'); const up = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(1700); ok('a slow moment still opens only one menu', up && (await over()).mode === 'start' && !theirs() && !(await T(() => global.nexusTest.win32.startInFront())), JSON.stringify([ms, await over(), await T(() => global.nexusTest.trouble || [])])); await call('closeOver'); await sleep(700); }
-    const both = (await T(() => global.nexusTest.trouble || [])).filter((x) => /its Start too/.test(x)); ok('the Start of Windows never even started to open', !both.length, JSON.stringify(both));
+    for (const ms of [700, 1100]) { const slow = T((_, n) => { setTimeout(() => { const t = Date.now(); while (Date.now() - t < n); }, 150); }, ms); await slow; await fronts('slow ' + ms); await sleep(160); input.key('Super'); const up = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(1700); ok('a slow moment still opens only one menu', up && (await over()).mode === 'start' && !theirs() && !(await T(() => global.nexusTest.win32.startInFront())), JSON.stringify([ms, await over(), await T(() => global.nexusTest.trouble || [])])); await call('closeOver'); await sleep(700); }
+    const both = (await T(() => global.nexusTest.trouble || [])).filter((x) => /its Start too/.test(x)); ok('the Start of Windows never even started to open', !both.length, JSON.stringify(both)); console.log('in front', JSON.stringify(await T(() => { clearInterval(global.nexusTest.watch); return global.nexusTest.fronts; })));
     input.key('Super', 'D'); await sleep(1200); ok('Windows key and D still belongs to Windows', !(await over()).mode); input.key('Super', 'D'); await sleep(1000);
   });
   await step('Windows key, whatever happens', async () => {

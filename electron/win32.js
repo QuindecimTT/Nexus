@@ -109,7 +109,8 @@ if (process.platform === 'win32') {
       /** Types text the way a keyboard would, for as far as this keyboard has the letters. */
       write(text) { for (const c of text) { const k = Letter(c.charCodeAt(0)); if (k === -1) continue; const vk = k & 0xff, with_ = [[1, 0x10], [2, 0x11], [4, 0x12]].filter(([b]) => (k >> 8) & b).map(([, v]) => v); api.chord([...with_, vk]); } },
       altDown: () => Key(0x12) < 0,
-      frontSays() { const h = BigInt(Front()), four = Buffer.alloc(4); if (!h) return 'none'; Pid(h, four); const exe = exeOf(four.readUInt32LE()).split('\\').pop(), c = Buffer.alloc(4); Attr(h, 14, c, 4); return `${exe}/${wide((b, n) => Class(h, b, n))}/${wide((b, n) => Title(h, b, n))}/${Visible(h) ? 'v' : 'h'}${c.readUInt32LE() ? 'c' : ''}`; },
+      /** The window in front, in words, for the tests. */
+      frontSays() { const h = BigInt(Front()), four = Buffer.alloc(4); if (!h) return 'none'; Pid(h, four); return `${exeOf(four.readUInt32LE()).split('\\').pop()}/${wide((b, n) => Title(h, b, n))}`; },
       frontId() { return String(Front()); },
       focus(id) { const h = BigInt(id); if (Alive(h)) front(h); },
       /** Whether the window in use covers a whole screen by itself, such as a game or a video. */
