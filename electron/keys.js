@@ -10,6 +10,7 @@ if (process.parentPort) {
   const Wait = user32.func('uint32 __stdcall MsgWaitForMultipleObjects(uint32 n, void *h, bool all, uint32 ms, uint32 mask)'), Peek = user32.func('bool __stdcall PeekMessageW(void *msg, intptr h, uint32 a, uint32 b, uint32 remove)'), Down = user32.func('int16 __stdcall GetAsyncKeyState(int vk)');
   const say = (what) => process.parentPort.postMessage(what), msg = Buffer.alloc(48);
   // A key nobody has, pressed before the Windows key or Alt comes up again. Windows then sees a combination, and does not open its own menu.
+  const OURS = 0x4e58; // marks the key Nexus lets go of itself
   const mask = () => { Press(0xe8, 0, 0, 0n); Press(0xe8, 0, 2, 0n); };
   // Nexus has to answer that Start is there. If it is stuck, the key press goes to Windows, so a menu opens either way.
   let asked = 0, wait = LATE, pressed = false;
@@ -19,12 +20,13 @@ if (process.parentPort) {
   const fn = koffi.register((code, w, l) => {
     if (code >= 0) try {
       const k = koffi.decode(l, 'NX_K'), up = (k.flags & 128) !== 0;
-      if (k.vk !== 0xe8) {
+      if (k.vk !== 0xe8 && Number(k.extra) !== OURS) {
         // The Windows key coming up can be missed, such as after Windows+L. It does not repeat after another key, so a new press always counts.
         if (alone && k.vk !== 0x5b && k.vk !== 0x5c && Down(0x5b) >= 0 && Down(0x5c) >= 0) alone = false;
         if (k.vk === 0x5b || k.vk === 0x5c) {
-          // Once right after it goes down, and again as it comes up: if Windows misses one of them, the other still keeps its own Start closed.
-          if (!up) { if (!alone && on.win) pressed = true; alone = 'yes'; } else { if (alone === 'yes' && on.win) { mask(); askStart(); } alone = false; }
+          // A key pressed from here while the Windows key comes up would only arrive after it, too late to keep the Start of Windows closed.
+          // So this one is held back, and let go of again behind the other key.
+          if (!up) { if (!alone && on.win) pressed = true; alone = 'yes'; } else { const lone = alone === 'yes' && on.win; alone = false; if (lone) { mask(); Press(k.vk, 0, 3, BigInt(OURS)); askStart(); return 1; } }
         } else if (alone && !up) alone = 'used';
         if (k.vk === 0xa0 || k.vk === 0xa1) shift = !up;
         if (k.vk === 0xa4 || k.vk === 0x12) { alt = !up; if (up && tabbing) { tabbing = false; mask(); say('tabend'); } }

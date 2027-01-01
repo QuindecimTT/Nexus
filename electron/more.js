@@ -113,7 +113,7 @@ module.exports = (n) => {
   function onlyOurs(tries = 20, asked = 0) {
     if (!win32 || mode !== 'start' || !over || over.isDestroyed() || !tries) return;
     if (over.isVisible() && win32.startInFront() && !win32.mouseDown()) {
-      if (asked === 1) { notOurs = Date.now() + 250; win32.closeStart(); } // asking for the keyboard was not enough
+      if (asked % 4 === 1) { notOurs = Date.now() + 250; win32.closeStart(); } // asking for the keyboard was not enough, and while it is still opening it does not hear the key
       win32.raise(over); over.focus(); win32.topmost(over); asked++;
       if (asked < 3 || tries === 1) trouble(`Windows opened its Start too, so it was closed (${asked}${win32.startInFront() ? ', still there' : ''})`);
     }

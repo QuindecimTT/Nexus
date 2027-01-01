@@ -25,10 +25,12 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
   });
   await call('settings', { desktopMode: true, hot: { tl: 'switcher', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000);
   await step('Windows key', async () => {
+    await T(() => { global.nexusTest.trouble = []; });
     input.key('Super'); const o = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(900); grab('40-start'); ok('the Windows key opens the Start of Nexus', o, JSON.stringify(await over()));
     ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); ok('and Windows keeps its own closed', !theirs(), String(theirs())); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode); ok('without opening the one of Windows', !theirs());
     // Slow, but not stuck: still only one menu.
     for (const ms of [700, 1100]) { const slow = T((_, n) => { setTimeout(() => { const t = Date.now(); while (Date.now() - t < n); }, 150); }, ms); await slow; await sleep(160); input.key('Super'); const up = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(1700); ok('a slow moment still opens only one menu', up && (await over()).mode === 'start' && !theirs() && !(await T(() => global.nexusTest.win32.startInFront())), JSON.stringify([ms, await over(), await T(() => global.nexusTest.trouble || [])])); await call('closeOver'); await sleep(700); }
+    const both = (await T(() => global.nexusTest.trouble || [])).filter((x) => /its Start too/.test(x)); ok('the Start of Windows never even started to open', !both.length, JSON.stringify(both));
     input.key('Super', 'D'); await sleep(1200); ok('Windows key and D still belongs to Windows', !(await over()).mode); input.key('Super', 'D'); await sleep(1000);
   });
   await step('Windows key, whatever happens', async () => {
