@@ -28,6 +28,8 @@ const rate = 8000, n = rate * 12, b = Buffer.alloc(44 + n); b.write('RIFF', 0); 
   await call('settings', { desktopMode: true, hot: { tl: 'switcher', tr: '', bl: '', br: '' } }); spawn('notepad.exe', { detached: true, stdio: 'ignore' }).unref(); await sleep(3000);
   await step('Windows key', async () => {
     await T(() => { global.nexusTest.trouble = []; });
+    // An earlier test can leave the search of Windows in front. Start from a program, as one would.
+    await call('windowDo', (await call('windows')).find((w) => /Notepad/.test(w.title)).id, 'activate'); ok('a program is in front', await until(() => T(() => /notepad/i.test(global.nexusTest.win32.frontSays()))));
     await fronts('open'); input.key('Super'); const o = await until(async () => { const o = await over(); return o.mode === 'start' && o.on; }); await sleep(900); grab('40-start'); ok('the Windows key opens the Start of Nexus', o, JSON.stringify(await over()));
     ok('and it has the keyboard', await T(({ BrowserWindow }) => BrowserWindow.getFocusedWindow()?.webContents.getURL().includes('view=over'))); ok('and Windows keeps its own closed', !theirs(), String(theirs())); await fronts('close'); input.key('Super'); await sleep(700); ok('and closes it', !(await over()).mode); ok('without opening the one of Windows', !theirs());
     // Slow, but not stuck: still only one menu.
